@@ -11,7 +11,7 @@ import DocumentPanel from '@/components/procurement/DocumentPanel';
 import QuotationDetailModal from '@/components/procurement/QuotationDetailModal';
 import { type TimelineEvent } from '@/components/procurement/Timeline';
 import { post } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { isProcurementAdminRole, useAuth } from '@/lib/auth';
 import { useResource } from '@/lib/hooks';
 import { countdown, formatDate, formatDateTime, formatMoney } from '@/lib/format';
 
@@ -27,6 +27,7 @@ const LIFECYCLE_LABELS: Record<string, string> = {
 // Only decision points are shown here; the full event log lives in the procurement file.
 const MILESTONE_EVENTS = new Set([
     'RFQ_CREATED',
+    'RFQ_UPDATED',
     'RFQ_PUBLISHED',
     'QUOTATION_SUBMITTED',
     'QUOTATION_REVISED',
@@ -43,7 +44,7 @@ const MILESTONE_EVENTS = new Set([
 
 export default function RfqDetailPage({ params }: { params: { id: string } }) {
     const { id } = params;
-    const { can } = useAuth();
+    const { can, user } = useAuth();
     const toast = useToast();
     const { data, loading, error, reload } = useResource<any>('/procurement/rfq/detail', { rfq_id: id });
     const timeline = useResource<{ array: TimelineEvent[] }>('/procurement/lifecycle/events', { rfq_id: id });
@@ -81,6 +82,7 @@ export default function RfqDetailPage({ params }: { params: { id: string } }) {
     const canViewQuotes = responded > 0 && !sealed && can('QUOTATION_VIEW');
     const compareHref = can('QUOTATION_COMPARE') ? `/quotations/compare/${data.rfq_id}` : undefined;
     const milestones = (timeline.data?.array || []).filter((e) => MILESTONE_EVENTS.has(e.event_type));
+    const isAdmin = isProcurementAdminRole(user?.role);
 
     return (
         <div className="space-y-5">
@@ -119,7 +121,7 @@ export default function RfqDetailPage({ params }: { params: { id: string } }) {
                         </div>
 
                         <div className="flex flex-wrap justify-end gap-2">
-                            {data.can_edit && can('RFQ_EDIT') && (
+                            {data.can_edit && isAdmin && (
                                 <Link href={`/rfq/new?edit=${encodeURIComponent(data.rfq_id)}`} className="btn-ghost">
                                     <Pencil className="h-4 w-4" />
                                     Edit RFQ
@@ -338,8 +340,8 @@ export default function RfqDetailPage({ params }: { params: { id: string } }) {
                     entityId={data.rfq_id}
                     title="RFQ documents"
                     hint="Shared with invited vendors"
-                    canUpload={can('RFQ_EDIT') && can('DOCUMENT_UPLOAD') && !['cancelled', 'completed'].includes(data.status)}
-                    canDelete={can('DOCUMENT_DELETE') && data.status === 'draft'}
+                    canUpload={isAdmin && can('DOCUMENT_UPLOAD') && data.can_edit}
+                    canDelete={isAdmin && can('DOCUMENT_DELETE') && data.can_edit}
                 />
             </div>
 

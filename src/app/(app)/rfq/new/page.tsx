@@ -10,6 +10,7 @@ import { Field, Input, Select, Textarea } from '@/components/ui/Field';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/Toast';
 import { post } from '@/lib/api';
+import { isProcurementAdminRole, useAuth } from '@/lib/auth';
 import { useList, useOptions, useResource } from '@/lib/hooks';
 import { formatDateTime, formatMoney } from '@/lib/format';
 
@@ -40,12 +41,15 @@ export default function NewRfqPage() {
 function RfqForm() {
     const router = useRouter();
     const toast = useToast();
+    const { user } = useAuth();
     const searchParams = useSearchParams();
     const editId = searchParams.get('edit');
+    const isAdmin = isProcurementAdminRole(user?.role);
 
     const [step, setStep] = useState(1);
     const [busy, setBusy] = useState(false);
     const [initializedEditId, setInitializedEditId] = useState<string | null>(null);
+    const [editReason, setEditReason] = useState('');
 
     const departments = useOptions('/procurement/masters/department/list', 'department_id');
     const categories = useOptions('/procurement/masters/category/list', 'category_id');
@@ -53,6 +57,9 @@ function RfqForm() {
     const vendorList = useList<any>('/procurement/vendors/list', { status: 'active' }, { limit: 200 });
     const existing = useResource<any>(editId ? '/procurement/rfq/detail' : null, { rfq_id: editId || undefined });
     const editData = existing.data;
+    const sharedWithVendors = !!editData && (
+        editData.status !== 'draft' || (editData.vendors || []).some((vendor: any) => vendor.invited_at || vendor.has_responded)
+    );
 
     const [basic, setBasic] = useState({
         title: '',
@@ -153,6 +160,9 @@ function RfqForm() {
             toast.error(stepErrors);
             return;
         }
+        if (editId && sharedWithVendors && !window.confirm('This RFQ has already been shared with vendors. Saving changes will update the active RFQ.')) {
+            return;
+        }
         setBusy(true);
         try {
             const payload = {
@@ -162,6 +172,7 @@ function RfqForm() {
                 allow_quotation_revision: terms.allow_revision,
                 terms_and_conditions: terms.terms_and_conditions,
                 notes: terms.notes,
+                edit_reason: editId ? editReason.trim() || undefined : undefined,
                 vendor_ids: vendorIds,
                 items: items.map((i) => ({
                     name: i.name,
@@ -175,7 +186,7 @@ function RfqForm() {
 
             if (editId) {
                 await post('/procurement/rfq/update', { rfq_id: editId, ...payload });
-                toast.success('RFQ updated');
+                toast.success('RFQ updated successfully');
                 router.push(`/rfq/${editId}`);
                 return;
             }
@@ -196,6 +207,12 @@ function RfqForm() {
         }
     }
 
+    if (editId && !isAdmin) {
+        return <Card><EmptyState title="Only an admin can edit this RFQ" hint="Return to the RFQ details page to continue." /></Card>;
+    }
+    if (editId && editData && !editData.can_edit) {
+        return <Card><EmptyState title="This RFQ can no longer be edited" hint="RFQs with opened bids, active quotations, or a terminal status cannot be changed." /></Card>;
+    }
     if (editId && existing.error) {
         return <Card><EmptyState title="Could not load this RFQ" hint={existing.error} /></Card>;
     }
@@ -225,6 +242,12 @@ function RfqForm() {
             <Card className="mb-5">
                 <Stepper steps={STEPS} current={step} />
             </Card>
+
+            {editId && sharedWithVendors && (
+                <p role="alert" className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
+                    This RFQ has already been shared with vendors. Saving changes will update the active RFQ.
+                </p>
+            )}
 
             <Card>
                 {step === 1 && (
@@ -527,6 +550,12 @@ function RfqForm() {
                             <Detail label="Bids open at" value={openingAt ? formatDateTime(openingAt) : '—'} />
                             <Detail label="Revisions" value={terms.allow_revision ? 'Allowed until the deadline' : 'Not allowed'} />
                         </Section>
+
+                        {editId && (
+                            <Field label="Edit reason" hint="Optional. This will appear in the RFQ history." className="sm:col-span-2">
+                                <Textarea rows={2} maxLength={300} value={editReason} onChange={(e) => setEditReason(e.target.value)} />
+                            </Field>
+                        )}
                     </div>
                 )}
 
@@ -549,10 +578,15 @@ function RfqForm() {
                     ) : (
                         <div className="flex gap-2">
                             {editId ? (
-                                <button type="button" className="btn-primary" onClick={() => submit(false)} disabled={busy}>
-                                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                                    Save changes
-                                </button>
+                                <>
+                                    <button type="button" className="btn-ghost" onClick={() => router.push(`/rfq/${editId}`)} disabled={busy}>
+                                        Cancel
+                                    </button>
+                                    <button type="button" className="btn-primary" onClick={() => submit(false)} disabled={busy}>
+                                        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                                        Save changes
+                                    </button>
+                                </>
                             ) : (
                                 <>
                                     <button type="button" className="btn-ghost" onClick={() => submit(false)} disabled={busy}>

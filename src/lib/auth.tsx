@@ -19,6 +19,10 @@ export type ProcurementUser = {
     department_id: string | null;
 };
 
+export function isProcurementAdminRole(role: string | null | undefined) {
+    return role === 'Admin' || role === 'Procurement Admin';
+}
+
 type AuthState = {
     user: ProcurementUser | null;
     ready: boolean;
