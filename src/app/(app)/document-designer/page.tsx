@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Eye, FilePlus2, ImagePlus, Save, Star, Trash2 } from 'lucide-react';
+import { Copy, Eye, FilePlus2, ImagePlus, LayoutTemplate, Save, Star, Trash2, X } from 'lucide-react';
 import type { Editor } from 'grapesjs';
 import 'grapesjs/dist/css/grapes.min.css';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -10,6 +10,7 @@ import { useToast } from '@/components/ui/Toast';
 import { api, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useList, useResource } from '@/lib/hooks';
+import { getDocumentPresets, type DocumentPreset, type DocumentType } from './presets';
 
 type Template = { template_id: string; name: string; document_type: string; html: string; css: string; paper_size: string; margin_inches: number; header_html?: string; footer_html?: string; show_page_numbers?: boolean; is_default?: boolean };
 type Variable = { path: string; label: string };
@@ -21,6 +22,23 @@ const types = [
     { value: 'purchase_order', label: 'Purchase order' }
 ];
 const initialHtml = '<h1>{{company.name}}</h1><p>{{vendor.name}}</p><div>{{items_table}}</div>';
+const initialCss = 'body { font-family: Helvetica; color: #202938; } table { width: 100%; } th, td { padding: 8px; border-bottom: 1px solid #dddddd; text-align: left; }';
+
+function presetPreview(preset: DocumentPreset, type: DocumentType) {
+    const values: Record<string, string> = {
+        'company.name': 'Sample Society', 'company.address': '12 Park Road', 'company.email': 'office@example.com',
+        'vendor.name': 'Example Supplier', 'vendor.email': 'vendor@example.com',
+        'rfq.number': 'RFQ-1001', 'rfq.title': 'Maintenance supplies', 'rfq.deadline': '31 Dec 2026', 'rfq.terms': 'Please submit your quotation before the deadline.',
+        'invoice.number': 'INV-1001', 'invoice.date': '01 Dec 2026', 'invoice.due_date': '31 Dec 2026', 'invoice.total': '1,180.00', 'invoice.tax': '180.00', 'invoice.status': 'Unpaid', 'invoice.payment_terms': 'Pay within 30 days', 'invoice.bank_details': 'Bank account details',
+        'proforma.number': 'PI-1001', 'proforma.date': '01 Dec 2026', 'proforma.valid_until': '31 Dec 2026', 'proforma.total': '1,180.00', 'proforma.shipping': '0.00', 'proforma.tax': '180.00', 'proforma.disclaimer': 'This is not a tax invoice.',
+        'purchase_order.number': 'PO-1001', 'purchase_order.date': '01 Dec 2026', 'purchase_order.total': '1,180.00'
+    };
+    const priceHeaders = type === 'rfq' ? '' : '<th>Unit price</th><th>Line total</th>';
+    const prices = type === 'rfq' ? '' : '<td>500.00</td><td>1,000.00</td>';
+    const table = `<table><thead><tr><th>Item name</th><th>Quantity</th><th>Unit</th>${priceHeaders}</tr></thead><tbody><tr><td>Maintenance material</td><td>2</td><td>Nos</td>${prices}</tr></tbody></table>`;
+    const html = preset.html.replace('{{items_table}}', table).replace(/{{([^}]+)}}/g, (_, key: string) => values[key.trim()] || '');
+    return `<!doctype html><html><head><style>${preset.css} body{margin:24px}</style></head><body>${html}</body></html>`;
+}
 
 export default function DocumentDesignerPage() {
     const { user, activePremiseId } = useAuth();
@@ -28,7 +46,7 @@ export default function DocumentDesignerPage() {
     const list = useList<Template>('/procurement/document-templates/list', {}, { limit: 200 });
     const [editing, setEditing] = useState<Template | null>(null);
     const [creating, setCreating] = useState(false);
-    const [type, setType] = useState('rfq');
+    const [type, setType] = useState<DocumentType>('rfq');
     const [name, setName] = useState('');
     const [paper, setPaper] = useState('A4');
     const [margin, setMargin] = useState('0.4');
@@ -38,6 +56,9 @@ export default function DocumentDesignerPage() {
     const [busy, setBusy] = useState(false);
     const [sample, setSample] = useState('');
     const [previewUrl, setPreviewUrl] = useState('');
+    const [galleryOpen, setGalleryOpen] = useState(false);
+    const [editorReady, setEditorReady] = useState(false);
+    const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
     const host = useRef<HTMLDivElement>(null);
     const editor = useRef<Editor | null>(null);
     const isEditing = creating || !!editing;
@@ -57,7 +78,7 @@ export default function DocumentDesignerPage() {
                 height: '620px',
                 storageManager: false,
                 components: editing?.html || initialHtml,
-                style: editing?.css || 'body { font-family: Helvetica; color: #202938; } table { width: 100%; } th, td { padding: 8px; border-bottom: 1px solid #dddddd; text-align: left; }',
+                style: editing?.css || initialCss,
                 blockManager: { blocks: [
                     { id: 'text', label: 'Text', content: '<p>Text</p>' },
                     { id: 'heading', label: 'Heading', content: '<h2>Heading</h2>' },
@@ -68,8 +89,9 @@ export default function DocumentDesignerPage() {
                 assetManager: { upload: false }
             });
             editor.current = instance;
+            setEditorReady(true);
         }).catch(() => toast.error('Could not load the document editor'));
-        return () => { cancelled = true; editor.current?.destroy(); editor.current = null; };
+        return () => { cancelled = true; editor.current?.destroy(); editor.current = null; setEditorReady(false); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [editing?.template_id, creating]);
 
@@ -80,12 +102,41 @@ export default function DocumentDesignerPage() {
         setEditing(template || null);
         setCreating(!template);
         setName(template?.name || '');
-        setType(template?.document_type || 'rfq');
+        setType(types.some((item) => item.value === template?.document_type) ? template!.document_type as DocumentType : 'rfq');
         setPaper(template?.paper_size || 'A4');
         setMargin(String(template?.margin_inches ?? 0.4));
         setHeader(template?.header_html || '');
         setFooter(template?.footer_html || '');
         setPageNumbers(template?.show_page_numbers ?? true);
+        setPreviewUrl('');
+        setSelectedPreset(null);
+        setGalleryOpen(!template);
+    }
+
+    function applyPreset(preset: DocumentPreset) {
+        if (!editor.current) return;
+        if (!window.confirm('Replace the current document layout with this design?')) return;
+        editor.current.setComponents(preset.html);
+        editor.current.setStyle(preset.css);
+        setName((current) => current || `${preset.name} - ${types.find((item) => item.value === type)?.label}`);
+        setSelectedPreset(preset.id);
+        setGalleryOpen(false);
+        setPreviewUrl('');
+    }
+
+    function changeType(nextType: DocumentType) {
+        if (nextType === type) return;
+        if (selectedPreset) {
+            if (!window.confirm('Changing document type replaces the current design. Continue?')) return;
+            const replacement = getDocumentPresets(nextType).find((preset) => preset.id === selectedPreset);
+            if (replacement && editor.current) {
+                editor.current.setComponents(replacement.html);
+                editor.current.setStyle(replacement.css);
+            }
+            const previousName = `${getDocumentPresets(type).find((preset) => preset.id === selectedPreset)?.name} - ${types.find((item) => item.value === type)?.label}`;
+            if (name === previousName && replacement) setName(`${replacement.name} - ${types.find((item) => item.value === nextType)?.label}`);
+        }
+        setType(nextType);
         setPreviewUrl('');
     }
 
@@ -159,13 +210,23 @@ export default function DocumentDesignerPage() {
                 <div className="space-y-4">
                     <div className="flex flex-wrap items-end gap-3">
                         <div className="w-56"><Field label="Template name"><Input value={name} onChange={(event) => setName(event.target.value)} /></Field></div>
-                        <div className="w-44"><Field label="Document type"><Select value={type} onChange={(event) => setType(event.target.value)} disabled={!!editing} options={types} /></Field></div>
+                        <div className="w-44"><Field label="Document type"><Select value={type} onChange={(event) => changeType(event.target.value as DocumentType)} disabled={!!editing} options={types} /></Field></div>
                         <div className="w-32"><Field label="Paper"><Select value={paper} onChange={(event) => setPaper(event.target.value)} options={[{ value: 'A4', label: 'A4' }, { value: 'Letter', label: 'Letter' }]} /></Field></div>
                         <div className="w-32"><Field label="Margin (in)"><Input type="number" min="0" max="2" step="0.1" value={margin} onChange={(event) => setMargin(event.target.value)} /></Field></div>
                         <button className="btn-ghost" onClick={() => { setEditing(null); setCreating(false); }}>Back</button>
+                        <button className="btn-ghost" onClick={() => setGalleryOpen((open) => !open)}><LayoutTemplate className="h-4 w-4" /> Browse designs</button>
                         <button className="btn-ghost" onClick={preview} disabled={busy}><Eye className="h-4 w-4" /> Preview PDF</button>
                         <button className="btn-primary" onClick={save} disabled={busy || !name.trim()}><Save className="h-4 w-4" /> Save</button>
                     </div>
+                    {galleryOpen && <div className="border-y border-line py-4">
+                        <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-base font-semibold">{types.find((item) => item.value === type)?.label} designs</h2><button className="btn-ghost" title="Close designs" aria-label="Close designs" onClick={() => setGalleryOpen(false)}><X className="h-4 w-4" /></button></div>
+                        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                            {getDocumentPresets(type).map((preset) => <div key={preset.id} className="overflow-hidden rounded border border-line bg-white">
+                                <div className="h-48 overflow-hidden border-b border-line bg-white"><iframe title={`${preset.name} design preview`} aria-hidden="true" tabIndex={-1} sandbox="" srcDoc={presetPreview(preset, type)} className="pointer-events-none border-0" style={{ width: '200%', height: '400px', transform: 'scale(0.5)', transformOrigin: 'top left' }} /></div>
+                                <div className="flex items-center justify-between gap-2 p-3"><div><div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: preset.color }} /><span className="text-sm font-semibold">{preset.name}</span></div><p className="mt-1 text-xs text-muted">{preset.description}</p></div><button className="btn-ghost shrink-0" disabled={!editorReady} onClick={() => applyPreset(preset)}>Use design</button></div>
+                            </div>)}
+                        </div>
+                    </div>}
                     <div className="grid gap-3 md:grid-cols-3"><Field label="Repeating header"><Input value={header} onChange={(event) => setHeader(event.target.value)} /></Field><Field label="Repeating footer"><Input value={footer} onChange={(event) => setFooter(event.target.value)} /></Field><label className="flex items-end gap-2 pb-3 text-sm"><input type="checkbox" checked={pageNumbers} onChange={(event) => setPageNumbers(event.target.checked)} />Page numbers</label></div>
                     {registry.error && <p className="text-sm text-red-600">{registry.error}</p>}
                     <div className="flex flex-wrap items-center gap-2 border-y border-line py-3">
