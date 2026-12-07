@@ -113,12 +113,7 @@ export function ReceivablesAging({ asOfDate }: { asOfDate: string }) {
         [allResidents, q]
     );
     const residents = useMemo(() => allResidents.map((r) => r.resident_id), [allResidents]);
-    // Open the statement of the resident owing the most, so the tab never starts blank.
-    const topResident = useMemo(
-        () => allResidents.reduce<ResidentRow | null>((top, r) => (!top || r.outstanding - r.advance > top.outstanding - top.advance ? r : top), null)?.resident_id ?? '',
-        [allResidents]
-    );
-    const residentId = picked || topResident;
+    const residentId = picked;
 
     useEffect(() => setShown(PAGE), [q, view, data]);
     useEffect(() => {
