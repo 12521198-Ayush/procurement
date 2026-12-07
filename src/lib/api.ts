@@ -72,7 +72,7 @@ const SESSION_FREE = /^\/procurement\/(auth\/|vendor\/)/;
 let refreshing: Promise<string | null> | null = null;
 
 /** One refresh at a time, however many requests failed together. */
-function refreshAccessToken(): Promise<string | null> {
+export function refreshAccessToken(): Promise<string | null> {
     if (!refreshing) {
         const refresh = localStorage.getItem(REFRESH_KEY);
         refreshing = (

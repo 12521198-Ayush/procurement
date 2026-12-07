@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { post, getActivePremise, setActivePremise, PREMISE_KEY, REFRESH_KEY, TOKEN_KEY, USER_KEY } from './api';
+import { post, getActivePremise, setActivePremise, refreshAccessToken, PREMISE_KEY, REFRESH_KEY, TOKEN_KEY, USER_KEY } from './api';
 
 export type AssignedPremise = { premise_id: string; premise_name: string };
 
@@ -53,34 +53,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [ready, setReady] = useState(false);
 
     useEffect(() => {
-        const raw = localStorage.getItem(USER_KEY);
-        if (raw) {
-            try {
-                const parsed: ProcurementUser = JSON.parse(raw);
-                setUser(parsed);
+        let cancelled = false;
 
-                // A society can be withdrawn between sessions, so the remembered
-                // choice is only honoured while it is still assigned.
-                const allowed = premisesOf(parsed).map((p) => p.premise_id);
-                const remembered = getActivePremise();
-                const next = remembered && allowed.includes(remembered) ? remembered : parsed.premise_id;
-                setActivePremise(next);
-                setActiveId(next);
-            } catch {
-                localStorage.removeItem(USER_KEY);
+        async function restoreSession() {
+            const raw = localStorage.getItem(USER_KEY);
+            if (!raw) {
+                if (!cancelled) setReady(true);
+                return;
             }
 
-            // Roles gain permissions over time; refresh them rather than trusting
-            // the copy cached at sign-in.
-            post<ProcurementUser>('/procurement/auth/me', {})
-                .then((fresh) => {
-                    if (!fresh?.user_id) return;
-                    localStorage.setItem(USER_KEY, JSON.stringify(fresh));
-                    setUser(fresh);
-                })
-                .catch(() => undefined);
+            try {
+                let restored: ProcurementUser = JSON.parse(raw);
+                const refreshed = await refreshAccessToken();
+                if (cancelled) return;
+                if (refreshed) {
+                    const fresh = localStorage.getItem(USER_KEY);
+                    if (fresh) restored = JSON.parse(fresh);
+                }
+
+                const allowed = premisesOf(restored).map((p) => p.premise_id);
+                const remembered = getActivePremise();
+                const next = remembered && allowed.includes(remembered)
+                    ? remembered
+                    : allowed.includes(restored.premise_id) ? restored.premise_id : allowed[0] || null;
+                setActivePremise(next);
+                setActiveId(next);
+                setUser(restored);
+            } catch {
+                localStorage.removeItem(USER_KEY);
+            } finally {
+                if (!cancelled) setReady(true);
+            }
         }
-        setReady(true);
+
+        restoreSession();
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     const signIn: AuthState['signIn'] = useCallback((session) => {
