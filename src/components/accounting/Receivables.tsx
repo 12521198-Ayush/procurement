@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { CalendarClock, HandCoins } from 'lucide-react';
 import { Card, EmptyState } from '@/components/ui/Card';
@@ -27,21 +27,91 @@ import {
 import { formatDate } from '@/lib/format';
 
 const AR_CONTROL_ACCOUNT = '1200';
+const PAGE = 50;
+
+type ResidentRow = {
+    resident_id: string;
+    unit_id: string | null;
+    bills: number;
+    outstanding: number;
+    advance: number;
+    oldest_days: number;
+};
+
+function byResident(data: ArAging): ResidentRow[] {
+    const map = new Map<string, ResidentRow>();
+    const row = (id: string) => {
+        let r = map.get(id);
+        if (!r) {
+            r = { resident_id: id, unit_id: null, bills: 0, outstanding: 0, advance: 0, oldest_days: 0 };
+            map.set(id, r);
+        }
+        return r;
+    };
+    data.invoices.forEach((i) => {
+        const r = row(i.customer_id);
+        r.bills += 1;
+        r.outstanding += i.outstanding;
+        r.oldest_days = Math.max(r.oldest_days, i.days_outstanding);
+    });
+    (data.unapplied_customer_credits ?? []).forEach((c) => {
+        const r = row(c.resident_id);
+        r.advance += c.unapplied_credit || 0;
+        r.unit_id = r.unit_id || c.unit_id || null;
+    });
+    return Array.from(map.values());
+}
 
 export function ReceivablesAging({ asOfDate }: { asOfDate: string }) {
     const { data, loading, error } = useReport<ArAging>('ar-aging', undefined, { asOfDate, ar_account_id: AR_CONTROL_ACCOUNT });
     const [query, setQuery] = useState('');
-    const [residentId, setResidentId] = useState('');
+    const [view, setView] = useState<'residents' | 'bills'>('residents');
+    const [shown, setShown] = useState(PAGE);
+    const [picked, setPicked] = useState('');
     const [invoiceId, setInvoiceId] = useState<string | null>(null);
+    const detailRef = useRef<HTMLDivElement>(null);
 
-    const invoices = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        return [...(data?.invoices ?? [])]
-            .filter((i) => !q || i.invoice_number.toLowerCase().includes(q) || i.customer_id.toLowerCase().includes(q))
-            .sort((a, b) => b.outstanding - a.outstanding);
-    }, [data, query]);
+    const scrollToDetail = () => requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    const pickResident = (id: string) => {
+        setPicked(id);
+        scrollToDetail();
+    };
+    const pickInvoice = (id: string) => {
+        setInvoiceId(id);
+        scrollToDetail();
+    };
 
-    const residents = useMemo(() => Array.from(new Set((data?.invoices ?? []).map((i) => i.customer_id))), [data]);
+    const q = query.trim().toLowerCase();
+
+    const invoices = useMemo(
+        () =>
+            [...(data?.invoices ?? [])]
+                .filter((i) => !q || i.invoice_number.toLowerCase().includes(q) || i.customer_id.toLowerCase().includes(q))
+                .sort((a, b) => b.outstanding - a.outstanding),
+        [data, q]
+    );
+
+    const allResidents = useMemo(() => (data ? byResident(data) : []), [data]);
+    const residentRows = useMemo(
+        () =>
+            allResidents
+                .filter((r) => !q || r.resident_id.toLowerCase().includes(q) || (r.unit_id ?? '').toLowerCase().includes(q))
+                .sort((a, b) => b.outstanding - b.advance - (a.outstanding - a.advance)),
+        [allResidents, q]
+    );
+    const residents = useMemo(() => allResidents.map((r) => r.resident_id), [allResidents]);
+    // Open the statement of the resident owing the most, so the tab never starts blank.
+    const topResident = useMemo(
+        () => allResidents.reduce<ResidentRow | null>((top, r) => (!top || r.outstanding - r.advance > top.outstanding - top.advance ? r : top), null)?.resident_id ?? '',
+        [allResidents]
+    );
+    const residentId = picked || topResident;
+
+    useEffect(() => setShown(PAGE), [q, view, data]);
+    useEffect(() => {
+        setPicked('');
+        setInvoiceId(null);
+    }, [data]);
 
     if (loading) return <ReportSkeleton compact />;
     if (error || !data) return <ErrorCard title="Could not load receivables ageing" error={error} />;
@@ -65,6 +135,10 @@ export function ReceivablesAging({ asOfDate }: { asOfDate: string }) {
                     </p>
                     <div className="mt-5 grid grid-cols-3 gap-3 border-t border-white/15 pt-4 text-[12px]">
                         <div>
+                            <p className="text-slate-400">Residents</p>
+                            <p className="mt-0.5 text-lg font-semibold">{allResidents.length}</p>
+                        </div>
+                        <div>
                             <p className="text-slate-400">Open bills</p>
                             <p className="mt-0.5 text-lg font-semibold">{data.invoices.length}</p>
                         </div>
@@ -72,26 +146,102 @@ export function ReceivablesAging({ asOfDate }: { asOfDate: string }) {
                             <p className="text-slate-400">Advances</p>
                             <p className="mt-0.5 text-lg font-semibold">{formatINRCompact(data.total_unapplied_credits)}</p>
                         </div>
-                        <div>
-                            <p className="text-slate-400">Past 30 days</p>
-                            <p className={clsx('mt-0.5 text-lg font-semibold', overdue ? 'text-rose-300' : 'text-emerald-300')}>
-                                {formatINRCompact(overdue)}
-                            </p>
-                        </div>
                     </div>
+                    <p className="mt-3 text-[11px] text-slate-300">
+                        {formatINRCompact(overdue)} of bills are past 30 days
+                    </p>
                 </section>
 
                 <AgingProfile buckets={b} total={data.gross_invoice_outstanding} className="lg:col-span-2" />
             </div>
 
-            {invoiceId && <ArInvoiceBalanceCard invoiceId={invoiceId} onClose={() => setInvoiceId(null)} />}
+            <div ref={detailRef} className="scroll-mt-4 space-y-4">
+                {invoiceId && <ArInvoiceBalanceCard invoiceId={invoiceId} onClose={() => setInvoiceId(null)} />}
+                <ResidentStatementCard
+                    residentId={residentId}
+                    onResidentChange={pickResident}
+                    residents={residents}
+                    asOfDate={asOfDate}
+                    onInvoice={pickInvoice}
+                />
+            </div>
 
             <Card padded={false} className="overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-                    <h3 className="section-title">Outstanding resident bills</h3>
-                    <SearchBox value={query} onChange={setQuery} placeholder="Search bill no. or resident" />
+                    <div className="flex rounded-lg border border-line bg-white p-0.5">
+                        {(
+                            [
+                                { value: 'residents', label: `By resident (${allResidents.length})` },
+                                { value: 'bills', label: `By bill (${data.invoices.length})` }
+                            ] as const
+                        ).map((v) => (
+                            <button
+                                key={v.value}
+                                type="button"
+                                onClick={() => setView(v.value)}
+                                className={clsx(
+                                    'rounded-md px-3 py-1.5 text-[12px] font-medium transition',
+                                    view === v.value ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+                                )}
+                            >
+                                {v.label}
+                            </button>
+                        ))}
+                    </div>
+                    <SearchBox
+                        value={query}
+                        onChange={setQuery}
+                        placeholder={view === 'residents' ? 'Search resident or unit' : 'Search bill no. or resident'}
+                    />
                 </div>
-                {invoices.length ? (
+
+                {view === 'residents' ? (
+                    residentRows.length ? (
+                        <div className="overflow-x-auto">
+                            <table className="w-full">
+                                <thead className="bg-slate-50/80">
+                                    <tr>
+                                        <th className="th">Resident</th>
+                                        <th className="th">Unit</th>
+                                        <th className="th text-right">Open bills</th>
+                                        <th className="th text-right">Outstanding</th>
+                                        <th className="th text-right">Advance</th>
+                                        <th className="th text-right">Net due</th>
+                                        <th className="th text-right">Oldest bill</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-line">
+                                    {residentRows.slice(0, shown).map((r) => {
+                                        const net = r.outstanding - r.advance;
+                                        return (
+                                            <tr
+                                                key={r.resident_id}
+                                                className={clsx('cursor-pointer hover:bg-slate-50/60', r.resident_id === residentId && 'bg-brand-50/50')}
+                                                onClick={() => pickResident(r.resident_id)}
+                                            >
+                                                <td className="td">
+                                                    <LinkButton mono onClick={() => pickResident(r.resident_id)}>
+                                                        {r.resident_id}
+                                                    </LinkButton>
+                                                </td>
+                                                <td className="td font-mono text-[12px] text-muted">{r.unit_id || '—'}</td>
+                                                <td className="td text-right tabular-nums">{r.bills}</td>
+                                                <td className="td text-right tabular-nums">{r.outstanding ? formatINR(r.outstanding) : '—'}</td>
+                                                <td className="td text-right tabular-nums text-emerald-700">{r.advance ? formatINR(r.advance) : '—'}</td>
+                                                <td className={clsx('td text-right font-semibold tabular-nums', net > 0 ? 'text-ink' : 'text-emerald-700')}>
+                                                    {net < 0 ? `${formatINR(-net)} Cr` : formatINR(net)}
+                                                </td>
+                                                <td className="td text-right text-muted">{r.bills ? `${r.oldest_days} days` : '—'}</td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <EmptyState title={query ? 'No residents match your search' : 'No resident balances'} />
+                    )
+                ) : invoices.length ? (
                     <div className="overflow-x-auto">
                         <table className="w-full">
                             <thead className="bg-slate-50/80">
@@ -104,15 +254,15 @@ export function ReceivablesAging({ asOfDate }: { asOfDate: string }) {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-line">
-                                {invoices.map((i) => (
+                                {invoices.slice(0, shown).map((i) => (
                                     <tr key={i.invoice_number} className="hover:bg-slate-50/60">
                                         <td className="td">
-                                            <LinkButton mono onClick={() => setInvoiceId(i.invoice_number)}>
+                                            <LinkButton mono onClick={() => pickInvoice(i.invoice_number)}>
                                                 {i.invoice_number}
                                             </LinkButton>
                                         </td>
                                         <td className="td">
-                                            <LinkButton mono onClick={() => setResidentId(i.customer_id)}>
+                                            <LinkButton mono onClick={() => pickResident(i.customer_id)}>
                                                 {i.customer_id}
                                             </LinkButton>
                                         </td>
@@ -129,10 +279,18 @@ export function ReceivablesAging({ asOfDate }: { asOfDate: string }) {
                 ) : (
                     <EmptyState title={query ? 'No bills match your search' : 'Nothing due from residents'} hint="Unpaid maintenance and other resident bills are aged here." />
                 )}
+                {(view === 'residents' ? residentRows.length : invoices.length) > shown && (
+                    <div className="flex items-center justify-between border-t border-line px-5 py-3 text-[12px] text-muted">
+                        <span>
+                            Showing {shown} of {view === 'residents' ? residentRows.length : invoices.length}
+                        </span>
+                        <button type="button" className="btn-ghost h-8 text-[12px]" onClick={() => setShown((n) => n + PAGE * 2)}>
+                            Show more
+                        </button>
+                    </div>
+                )}
                 {data.note && <p className="border-t border-line px-5 py-3 text-[11px] text-muted">{data.note}</p>}
             </Card>
-
-            <ResidentStatementCard residentId={residentId} onResidentChange={setResidentId} residents={residents} asOfDate={asOfDate} onInvoice={setInvoiceId} />
         </div>
     );
 }

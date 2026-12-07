@@ -91,7 +91,7 @@ export type ArAging = {
         days_outstanding: number;
         bucket: AgingBucket;
     }[];
-    unapplied_customer_credits: Record<string, unknown>[];
+    unapplied_customer_credits: { unapplied_credit: number; resident_id: string; unit_id: string | null }[];
     note?: string;
 };
 
