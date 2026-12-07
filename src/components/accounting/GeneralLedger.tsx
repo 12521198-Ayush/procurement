@@ -1,15 +1,23 @@
 'use client';
 
-import { useState } from 'react';
 import { Card, EmptyState } from '@/components/ui/Card';
 import { LedgerTable, ReportSkeleton, SummaryTile, TypeBadge } from '@/components/accounting/AccountingUI';
 import { ErrorCard } from '@/components/accounting/TaxReports';
 import { formatINR, periodLabel, useReport, type ChartOfAccounts, type GeneralLedger, type Period } from '@/lib/accounting';
 
-export function GeneralLedgerView({ period, coa }: { period: Period; coa: ChartOfAccounts | null }) {
+export function GeneralLedgerView({
+    period,
+    coa,
+    accountId: selected,
+    onAccountChange
+}: {
+    period: Period;
+    coa: ChartOfAccounts | null;
+    accountId: string;
+    onAccountChange: (id: string) => void;
+}) {
     const accounts = coa?.accounts ?? [];
-    const [picked, setPicked] = useState('');
-    const accountId = picked || accounts[0]?.account_id || '';
+    const accountId = selected || accounts[0]?.account_id || '';
 
     const { data, loading, error } = useReport<GeneralLedger>(accountId ? 'general-ledger' : null, period, { account_id: accountId });
 
@@ -27,7 +35,7 @@ export function GeneralLedgerView({ period, coa }: { period: Period; coa: ChartO
                             className="input h-9 w-72 text-[13px]"
                             aria-label="Ledger account"
                             value={accountId}
-                            onChange={(e) => setPicked(e.target.value)}
+                            onChange={(e) => onAccountChange(e.target.value)}
                             disabled={!accounts.length}
                         >
                             {accounts.map((a) => (

@@ -16,7 +16,7 @@ import {
 export default function FinancialSnapshot() {
     const period = presetPeriod('fy');
     const pnl = useReport<ProfitAndLoss>('profit-and-loss', period);
-    const bs = useReport<BalanceSheet>('balance-sheet', period);
+    const bs = useReport<BalanceSheet>('balance-sheet', undefined, { endDate: period.endDate });
 
     const fyStart = Number(period.startDate.slice(0, 4));
     const fyLabel = `FY ${fyStart}-${String(fyStart + 1).slice(2)}`;

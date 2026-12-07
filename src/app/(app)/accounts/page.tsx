@@ -36,13 +36,20 @@ export default function AccountsPage() {
     const [asOfDate, setAsOfDate] = useState(() => toISODate(new Date()));
     const [tab, setTab] = useState('overview');
     const [invoiceOpen, setInvoiceOpen] = useState(false);
+    const [glAccount, setGlAccount] = useState('');
     // Bumping this remounts the active tab so its own reports refetch.
     const [refreshKey, setRefreshKey] = useState(0);
 
     const pnl = useReport<ProfitAndLoss>('profit-and-loss', period);
-    const bs = useReport<BalanceSheet>('balance-sheet', period);
-    const tb = useReport<TrialBalance>('trial-balance', period);
+    // These two are cumulative "as of" reports: the API reads only endDate.
+    const bs = useReport<BalanceSheet>('balance-sheet', undefined, { endDate: period.endDate });
+    const tb = useReport<TrialBalance>('trial-balance', undefined, { endDate: period.endDate });
     const coa = useReport<ChartOfAccounts>('chart-of-accounts');
+
+    function openLedger(accountId: string) {
+        setGlAccount(accountId);
+        setTab('gl');
+    }
 
     const isStatement = STATEMENT_TABS.includes(tab);
     const statementsLoading = pnl.loading || bs.loading || tb.loading;
@@ -126,15 +133,17 @@ export default function AccountsPage() {
                     ) : (
                         <div className="space-y-5">
                             {tab !== 'coa' && <Hero pnl={pnl.data} bs={bs.data} tb={tb.data} />}
-                            {tab === 'overview' && <Overview pnl={pnl.data} bs={bs.data} />}
+                            {tab === 'overview' && <Overview pnl={pnl.data} bs={bs.data} tb={tb.data} onOpen={setTab} />}
                             {tab === 'pnl' && <ProfitAndLossView pnl={pnl.data} />}
                             {tab === 'bs' && <BalanceSheetView bs={bs.data} />}
-                            {tab === 'tb' && <TrialBalanceView tb={tb.data} />}
-                            {tab === 'coa' && <ChartOfAccountsView coa={coa.data} loading={coa.loading} error={coa.error} active={tb.data} />}
+                            {tab === 'tb' && <TrialBalanceView tb={tb.data} onOpenLedger={openLedger} />}
+                            {tab === 'coa' && (
+                                <ChartOfAccountsView coa={coa.data} loading={coa.loading} error={coa.error} active={tb.data} onOpenLedger={openLedger} />
+                            )}
                         </div>
                     ))}
 
-                {tab === 'gl' && <GeneralLedgerView period={period} coa={coa.data} />}
+                {tab === 'gl' && <GeneralLedgerView period={period} coa={coa.data} accountId={glAccount} onAccountChange={setGlAccount} />}
                 {tab === 'gst' && <GstReports period={period} onRecordInvoice={() => setInvoiceOpen(true)} />}
                 {tab === 'tds' && <TdsReports period={period} />}
                 {tab === 'ar' && <ReceivablesAging asOfDate={asOfDate} />}

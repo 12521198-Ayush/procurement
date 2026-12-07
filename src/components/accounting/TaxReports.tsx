@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { ArrowDownLeft, ArrowUpRight, FileInput, FileOutput, Landmark, Minus, ReceiptIndianRupee, Equal } from 'lucide-react';
 import { Card, CardHeader, EmptyState } from '@/components/ui/Card';
 import { ReportSkeleton, SearchBox, SummaryTile } from '@/components/accounting/AccountingUI';
-import { formatINR, periodLabel, useReport, type Gstr1, type Gstr2b, type Gstr3b, type Period, type TaxSplit, type TdsRegister, type TdsReport } from '@/lib/accounting';
+import { formatINR, periodLabel, useReport, type Gstr1, type Gstr2b, type Gstr3b, type Period, type TaxSplit, type TdsRegister, type TdsReport, type VendorTdsProfile } from '@/lib/accounting';
 import { formatDate } from '@/lib/format';
 
 type GstView = '3b' | '1' | '2b';
@@ -354,7 +354,6 @@ function Gstr2bView({ period, onRecordInvoice }: { period: Period; onRecordInvoi
 
 /* ------------------------------------------------------------------- TDS */
 
-const HIDDEN_KEYS = new Set(['_id', '__v', 'premise_id']);
 const MONEY_KEY = /amount|value|tds|tax|paid|total|balance|deducted/i;
 const DATE_KEY = /date|_at$/i;
 
@@ -375,7 +374,7 @@ export function GenericValue({ name, value }: { name: string; value: unknown }) 
     return <>{renderCell(name, value)}</>;
 }
 
-type TdsView = '26q' | 'register';
+type TdsView = '26q' | 'register' | 'profile';
 
 export function TdsReports({ period }: { period: Period }) {
     const [view, setView] = useState<TdsView>('26q');
@@ -385,7 +384,8 @@ export function TdsReports({ period }: { period: Period }) {
                 {(
                     [
                         { value: '26q', label: 'Form 26Q summary' },
-                        { value: 'register', label: 'TDS register' }
+                        { value: 'register', label: 'TDS register' },
+                        { value: 'profile', label: 'Vendor TDS profile' }
                     ] as const
                 ).map((v) => (
                     <button
@@ -401,7 +401,9 @@ export function TdsReports({ period }: { period: Period }) {
                     </button>
                 ))}
             </div>
-            {view === '26q' ? <TdsReportView period={period} /> : <TdsRegisterView period={period} />}
+            {view === '26q' && <TdsReportView period={period} />}
+            {view === 'register' && <TdsRegisterView period={period} />}
+            {view === 'profile' && <VendorTdsProfileView period={period} />}
         </div>
     );
 }
@@ -565,14 +567,8 @@ export function TdsReportView({ period }: { period: Period }) {
     const { data, loading, error } = useReport<TdsReport>('tds', period);
 
     const rows = useMemo(() => data?.data ?? [], [data]);
-    const columns = useMemo(() => {
-        const keys: string[] = [];
-        rows.forEach((r) => Object.keys(r).forEach((k) => !HIDDEN_KEYS.has(k) && !keys.includes(k) && keys.push(k)));
-        return keys;
-    }, [rows]);
-
-    const tdsKey = columns.find((k) => /tds/i.test(k) && rows.some((r) => typeof r[k] === 'number'));
-    const totalTds = tdsKey ? rows.reduce((s, r) => s + (Number(r[tdsKey]) || 0), 0) : null;
+    const totalTds = rows.reduce((s, r) => s + (r.total_tds_deducted || 0), 0);
+    const totalInvoices = rows.reduce((s, r) => s + (r.invoice_count || 0), 0);
 
     if (loading) return <ReportSkeleton compact />;
     if (error || !data) return <ErrorCard title="Could not load the TDS report" error={error} />;
@@ -580,42 +576,133 @@ export function TdsReportView({ period }: { period: Period }) {
     return (
         <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-3">
-                <SummaryTile label="TDS entries" value={String(rows.length)} accent="border-l-slate-400" />
-                <SummaryTile label="Tax deducted" value={totalTds == null ? '—' : formatINR(totalTds)} accent="border-l-rose-500" hint="Payable to the government" />
+                <SummaryTile label="Vendors" value={String(rows.length)} accent="border-l-slate-400" hint={`${totalInvoices} bill${totalInvoices === 1 ? '' : 's'}`} />
+                <SummaryTile label="Tax deducted" value={formatINR(totalTds)} accent="border-l-rose-500" hint="Payable to the government" />
                 <SummaryTile label="Period" value={periodLabel(data.period)} accent="border-l-brand-500" />
             </div>
 
             <Card padded={false} className="overflow-hidden">
-                <TableToolbar title="Tax deducted at source" period={data.period} />
+                <TableToolbar title="Tax deducted at source, by vendor PAN" period={data.period} />
                 {rows.length ? (
                     <div className="overflow-x-auto">
                         <table className="w-full">
                             <thead className="bg-slate-50/80">
                                 <tr>
-                                    {columns.map((c) => (
-                                        <th key={c} className="th">
-                                            {humanise(c)}
-                                        </th>
-                                    ))}
+                                    <th className="th">Vendor PAN / GSTIN</th>
+                                    <th className="th">GSTIN</th>
+                                    <th className="th text-right">Bills</th>
+                                    <th className="th text-right">TDS deducted</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-line">
                                 {rows.map((r, i) => (
-                                    <tr key={i} className="hover:bg-slate-50/60">
-                                        {columns.map((c) => (
-                                            <td key={c} className={clsx('td', typeof r[c] === 'number' && 'text-right tabular-nums')}>
-                                                {renderCell(c, r[c])}
-                                            </td>
-                                        ))}
+                                    <tr key={`${r.vendor_pan_or_gstin}-${i}`} className="hover:bg-slate-50/60">
+                                        <td className="td font-mono text-[12px] font-medium text-ink">{r.vendor_pan_or_gstin || 'Unidentified vendor'}</td>
+                                        <td className="td font-mono text-[12px] text-muted">{r.vendor_gstin || '—'}</td>
+                                        <td className="td text-right tabular-nums">{r.invoice_count}</td>
+                                        <td className="td text-right font-semibold tabular-nums text-ink">{formatINR(r.total_tds_deducted)}</td>
                                     </tr>
                                 ))}
                             </tbody>
+                            <tfoot className="border-t-2 border-navy-900/80 bg-slate-50">
+                                <tr>
+                                    <td className="td font-semibold text-ink" colSpan={2}>
+                                        Total
+                                    </td>
+                                    <td className="td text-right font-semibold tabular-nums text-ink">{totalInvoices}</td>
+                                    <td className="td text-right font-semibold tabular-nums text-ink">{formatINR(totalTds)}</td>
+                                </tr>
+                            </tfoot>
                         </table>
                     </div>
                 ) : (
                     <EmptyState title="No TDS deducted in this period" hint="TDS withheld on vendor payments will appear here for your 26Q return." />
                 )}
             </Card>
+        </div>
+    );
+}
+
+function VendorTdsProfileView({ period }: { period: Period }) {
+    const register = useReport<TdsRegister>('tds-register', period);
+    const [vendorId, setVendorId] = useState('');
+    const [draft, setDraft] = useState('');
+    const profile = useReport<VendorTdsProfile>(vendorId ? 'vendor-tds-profile' : null, undefined, { vendor_id: vendorId });
+
+    const vendors = register.data?.vendor_summary ?? [];
+
+    return (
+        <Card padded={false} className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                <div>
+                    <h3 className="section-title">Vendor TDS profile</h3>
+                    <p className="text-[11px] text-muted">Section, rate and PAN the accounts service applies when a bill is booked.</p>
+                </div>
+                <form
+                    className="flex gap-2"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        setVendorId(draft.trim());
+                    }}
+                >
+                    <input
+                        className="input h-9 w-64 text-[13px]"
+                        list="tds-vendor-options"
+                        placeholder="Vendor ID"
+                        aria-label="Vendor ID"
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                    />
+                    <datalist id="tds-vendor-options">
+                        {vendors.map((v) => (
+                            <option key={v.vendor_id} value={v.vendor_id}>
+                                {v.vendor_name} {v.vendor_pan ? `· ${v.vendor_pan}` : ''}
+                            </option>
+                        ))}
+                    </datalist>
+                    <button type="submit" className="btn-primary h-9 text-[13px]" disabled={!draft.trim()}>
+                        View
+                    </button>
+                </form>
+            </div>
+
+            {!vendorId ? (
+                <EmptyState title="Pick a vendor" hint="Choose a vendor with TDS in this period, or enter any vendor ID." />
+            ) : profile.loading ? (
+                <div className="p-5">
+                    <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+                </div>
+            ) : profile.error || !profile.data ? (
+                <EmptyState title="No TDS profile for this vendor" hint={profile.error ?? undefined} />
+            ) : (
+                <div className="pt-4">
+                    <TdsProfileFacts profile={profile.data} />
+                </div>
+            )}
+        </Card>
+    );
+}
+
+const PROFILE_HIDDEN = new Set(['_id', '__v', 'premise_id', 'success']);
+
+export function TdsProfileFacts({ profile }: { profile: VendorTdsProfile }) {
+    // Some deployments wrap the profile in `data`.
+    const source = (profile.data && typeof profile.data === 'object' ? profile.data : profile) as VendorTdsProfile;
+    const entries = Object.entries(source).filter(([k, v]) => !PROFILE_HIDDEN.has(k) && (typeof v !== 'object' || v === null));
+    if (!entries.length) return null;
+    return (
+        <div className="px-5 pb-4">
+            <CardHeader title="Vendor TDS profile" className="mb-2" />
+            <dl className="grid gap-x-6 gap-y-2 rounded-xl border border-line p-4 text-[12px] sm:grid-cols-2 lg:grid-cols-4">
+                {entries.map(([k, v]) => (
+                    <div key={k}>
+                        <dt className="text-muted">{humanise(k)}</dt>
+                        <dd className="break-all font-medium text-ink">
+                            <GenericValue name={k} value={v} />
+                        </dd>
+                    </div>
+                ))}
+            </dl>
         </div>
     );
 }

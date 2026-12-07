@@ -96,7 +96,7 @@ export function Hero({ pnl, bs, tb }: { pnl: ProfitAndLoss; bs: BalanceSheet; tb
 
 /* -------------------------------------------------------------- Overview */
 
-export function Overview({ pnl, bs }: { pnl: ProfitAndLoss; bs: BalanceSheet }) {
+export function Overview({ pnl, bs, tb, onOpen }: { pnl: ProfitAndLoss; bs: BalanceSheet; tb: TrialBalance; onOpen: (tab: string) => void }) {
     const flow = [...pnl.details.revenue, ...pnl.details.expenses].map((l) => ({
         name: l.account_name,
         value: l.balance,
@@ -199,7 +199,69 @@ export function Overview({ pnl, bs }: { pnl: ProfitAndLoss; bs: BalanceSheet }) 
                     <ShareList lines={pnl.details.expenses} total={pnl.summary.total_expenses} color={TYPE_STYLE.Expense.color} empty="No expenses" />
                 </Card>
             </div>
+
+            <ReportShortcuts pnl={pnl} bs={bs} tb={tb} onOpen={onOpen} />
         </div>
+    );
+}
+
+const AR_CONTROL = '1200';
+const AP_CONTROL = '2000';
+
+function ReportShortcuts({ pnl, bs, tb, onOpen }: { pnl: ProfitAndLoss; bs: BalanceSheet; tb: TrialBalance; onOpen: (tab: string) => void }) {
+    const balanceOf = (id: string) => Math.abs(tb.accounts.find((a) => a.account_id === id)?.net_balance ?? 0);
+    const rows: { tab: string; report: string; figure: string; status: 'Balanced' | 'Unbalanced' | 'Available' }[] = [
+        {
+            tab: 'tb',
+            report: 'Trial Balance',
+            figure: `Dr ${formatINR(tb.grand_total_debits)} / Cr ${formatINR(tb.grand_total_credits)}`,
+            status: tb.is_balanced ? 'Balanced' : 'Unbalanced'
+        },
+        { tab: 'pnl', report: 'Profit & Loss', figure: `Revenue ${formatINR(pnl.summary.total_revenue)}`, status: 'Available' },
+        { tab: 'bs', report: 'Balance Sheet', figure: `Assets ${formatINR(bs.summary.total_assets)}`, status: bs.is_balanced ? 'Balanced' : 'Unbalanced' },
+        { tab: 'ar', report: 'AR Aging', figure: `${formatINR(balanceOf(AR_CONTROL))} outstanding`, status: 'Available' },
+        { tab: 'ap', report: 'AP Aging', figure: `${formatINR(balanceOf(AP_CONTROL))} outstanding`, status: 'Available' }
+    ];
+
+    return (
+        <Card padded={false} className="overflow-hidden">
+            <CardHeader title="Reporting shortcuts" className="px-5 pt-5" />
+            <div className="overflow-x-auto">
+                <table className="w-full">
+                    <thead className="bg-slate-50/80">
+                        <tr>
+                            <th className="th">Report</th>
+                            <th className="th">Key figure</th>
+                            <th className="th">Status</th>
+                            <th className="th text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                        {rows.map((r) => (
+                            <tr key={r.tab} className="hover:bg-slate-50/60">
+                                <td className="td font-medium text-ink">{r.report}</td>
+                                <td className="td tabular-nums">{r.figure}</td>
+                                <td className="td">
+                                    <span
+                                        className={clsx(
+                                            'rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                                            r.status === 'Unbalanced' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'
+                                        )}
+                                    >
+                                        {r.status}
+                                    </span>
+                                </td>
+                                <td className="td text-right">
+                                    <button type="button" className="text-[12px] font-medium text-brand-700 hover:underline" onClick={() => onOpen(r.tab)}>
+                                        Open report
+                                    </button>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </Card>
     );
 }
 
@@ -425,7 +487,7 @@ function balanceSide(type: AccountType, net: number) {
     return (net > 0) === debitNormal ? 'Dr' : 'Cr';
 }
 
-export function TrialBalanceView({ tb }: { tb: TrialBalance }) {
+export function TrialBalanceView({ tb, onOpenLedger }: { tb: TrialBalance; onOpenLedger: (accountId: string) => void }) {
     const [type, setType] = useState<AccountType | 'all'>('all');
     const [query, setQuery] = useState('');
 
@@ -494,7 +556,16 @@ export function TrialBalanceView({ tb }: { tb: TrialBalance }) {
                                     return (
                                         <tr key={a.account_id} className="hover:bg-slate-50/60">
                                             <td className="td font-mono text-[12px] text-slate-500">{a.account_id}</td>
-                                            <td className="td font-medium text-ink">{a.account_name}</td>
+                                            <td className="td font-medium text-ink">
+                                                <button
+                                                    type="button"
+                                                    className="text-left hover:text-brand-700 hover:underline"
+                                                    title="Open general ledger"
+                                                    onClick={() => onOpenLedger(a.account_id)}
+                                                >
+                                                    {a.account_name}
+                                                </button>
+                                            </td>
                                             <td className="td">
                                                 <TypeBadge type={a.account_type} />
                                             </td>
@@ -547,12 +618,14 @@ export function ChartOfAccountsView({
     coa,
     loading,
     error,
-    active
+    active,
+    onOpenLedger
 }: {
     coa: ChartOfAccounts | null;
     loading: boolean;
     error: string | null;
     active: TrialBalance;
+    onOpenLedger: (accountId: string) => void;
 }) {
     const [query, setQuery] = useState('');
 
@@ -615,14 +688,23 @@ export function ChartOfAccountsView({
                                                 </span>
                                                 <span className="truncate text-[13px] font-medium text-slate-700">{a.account_name}</span>
                                             </div>
-                                            <span
-                                                className={clsx(
-                                                    'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                                                    isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'
-                                                )}
-                                            >
-                                                {isActive ? 'Active' : 'No activity'}
-                                            </span>
+                                            <div className="flex shrink-0 items-center gap-2">
+                                                <span
+                                                    className={clsx(
+                                                        'rounded-full px-2 py-0.5 text-[11px] font-medium',
+                                                        isActive ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'
+                                                    )}
+                                                >
+                                                    {isActive ? 'Active' : 'No activity'}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    className="text-[12px] font-medium text-brand-700 hover:underline"
+                                                    onClick={() => onOpenLedger(a.account_id)}
+                                                >
+                                                    View GL
+                                                </button>
+                                            </div>
                                         </li>
                                     );
                                 })}

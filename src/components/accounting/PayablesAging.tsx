@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { BadgePercent, CalendarClock, Hourglass } from 'lucide-react';
-import { Card, CardHeader, EmptyState } from '@/components/ui/Card';
+import { Card, EmptyState } from '@/components/ui/Card';
 import {
     AgePill,
     AgingProfile,
@@ -15,7 +15,7 @@ import {
     SummaryTile,
     clampPct
 } from '@/components/accounting/AccountingUI';
-import { ErrorCard, GenericValue, humanise } from '@/components/accounting/TaxReports';
+import { ErrorCard, TdsProfileFacts } from '@/components/accounting/TaxReports';
 import {
     dayLabel,
     formatINR,
@@ -301,8 +301,9 @@ function VendorStatementCard({
 }
 
 function TdsProfileTile({ loading, error, profile }: { loading: boolean; error: string | null; profile: VendorTdsProfile | null }) {
-    const section = profile && (profile.section_code ?? profile.tds_section ?? profile.default_section);
-    const rate = profile && (profile.rate ?? profile.tds_rate);
+    const p = (profile?.data && typeof profile.data === 'object' ? profile.data : profile) as VendorTdsProfile | null;
+    const section = p && (p.section_code ?? p.tds_section ?? p.default_section);
+    const rate = p && (p.rate ?? p.tds_rate);
     return (
         <div className="card border-l-4 border-l-amber-400 px-4 py-3.5">
             <p className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
@@ -322,28 +323,6 @@ function TdsProfileTile({ loading, error, profile }: { loading: boolean; error: 
                     <p className="mt-0.5 text-[11px] text-slate-400">{error}</p>
                 </>
             )}
-        </div>
-    );
-}
-
-const PROFILE_HIDDEN = new Set(['_id', '__v', 'premise_id', 'success']);
-
-function TdsProfileFacts({ profile }: { profile: VendorTdsProfile }) {
-    const entries = Object.entries(profile).filter(([k, v]) => !PROFILE_HIDDEN.has(k) && (typeof v !== 'object' || v === null));
-    if (!entries.length) return null;
-    return (
-        <div className="px-5 pb-4">
-            <CardHeader title="Vendor TDS profile" className="mb-2" />
-            <dl className="grid gap-x-6 gap-y-2 rounded-xl border border-line p-4 text-[12px] sm:grid-cols-2 lg:grid-cols-4">
-                {entries.map(([k, v]) => (
-                    <div key={k}>
-                        <dt className="text-muted">{humanise(k)}</dt>
-                        <dd className="break-all font-medium text-ink">
-                            <GenericValue name={k} value={v} />
-                        </dd>
-                    </div>
-                ))}
-            </dl>
         </div>
     );
 }

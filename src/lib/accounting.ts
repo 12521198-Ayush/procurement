@@ -46,8 +46,10 @@ export type Gstr3b = {
     data: { output_tax: TaxSplit; input_tax_credit: TaxSplit; net_tax_payable: TaxSplit };
 };
 
-// The TDS row shape is not published yet, so it is rendered generically.
-export type TdsReport = { period: Period; data: Record<string, unknown>[] };
+export type TdsReport = {
+    period: Period;
+    data: { vendor_pan_or_gstin: string | null; vendor_gstin?: string | null; invoice_count: number; total_tds_deducted: number }[];
+};
 
 export type AgingBucket = '0_to_30_days' | '31_to_60_days' | '61_to_90_days' | 'over_90_days';
 
