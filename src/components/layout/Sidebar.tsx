@@ -18,6 +18,7 @@ import {
     Headset,
     Landmark,
     LayoutDashboard,
+    Mail,
     Network,
     Package,
     PiggyBank,
@@ -79,6 +80,8 @@ export const NAV_GROUPS: NavGroup[] = [
             { href: '/categories', label: 'Categories', icon: Tags },
             { href: '/departments', label: 'Departments', icon: Building2 },
             { href: '/settings', label: 'Settings', icon: Settings },
+            { href: '/document-designer', label: 'Document Designer', icon: FileText, adminOnly: true },
+            { href: '/email-automation', label: 'Email Automation', icon: Mail, adminOnly: true },
             { href: '/audit-logs', label: 'Audit Logs', icon: ShieldCheck, adminOnly: true }
         ]
     }

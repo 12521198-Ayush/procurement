@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Building2, FolderTree, Pencil, Plus, Ruler, Tags, Trash2, Users } from 'lucide-react';
+import { Building2, FolderTree, Package, Pencil, Plus, Ruler, Tags, Trash2, Users } from 'lucide-react';
 import DataTable, { type Column } from '@/components/ui/DataTable';
 import Modal, { SubmitButton } from '@/components/ui/Modal';
 import StatusPill from '@/components/ui/StatusPill';
@@ -14,7 +14,7 @@ import { useAuth } from '@/lib/auth';
 import { useDebounced, useList, useOptions } from '@/lib/hooks';
 import type { QueryParams } from '@/lib/search-params';
 
-type Kind = 'category' | 'subcategory' | 'department' | 'unit';
+type Kind = 'category' | 'subcategory' | 'department' | 'unit' | 'item';
 
 type MasterRow = {
     name: string;
@@ -26,6 +26,8 @@ type MasterRow = {
     manager_name?: string | null;
     manager_email?: string | null;
     symbol?: string | null;
+    specification?: string | null;
+    unit?: string | null;
     vendor_count?: number;
     subcategory_count?: number;
     [key: string]: any;
@@ -37,7 +39,8 @@ const KINDS: Record<Kind, { label: string; plural: string; id: string; icon: typ
     category: { label: 'Category', plural: 'Categories', id: 'category_id', icon: Tags, hint: "e.g. 'Furniture', 'IT Hardware', 'Housekeeping'" },
     subcategory: { label: 'Subcategory', plural: 'Subcategories', id: 'subcategory_id', icon: FolderTree, hint: 'Budgets can be set per subcategory.' },
     department: { label: 'Department', plural: 'Departments', id: 'department_id', icon: Building2, hint: 'Who the purchase is for.' },
-    unit: { label: 'Unit', plural: 'Units of measure', id: 'unit_id', icon: Ruler, hint: "e.g. 'Nos', 'Kg', 'Box'" }
+    unit: { label: 'Unit', plural: 'Units of measure', id: 'unit_id', icon: Ruler, hint: "e.g. 'Nos', 'Kg', 'Box'" },
+    item: { label: 'Item', plural: 'Items', id: 'item_id', icon: Package, hint: 'Add items that can be selected when raising an RFQ.' }
 };
 
 const ADMIN_ROLE = 'Procurement Admin';
@@ -66,6 +69,7 @@ export default function MastersPage({ searchParams }: { searchParams?: QueryPara
         category_id: kind === 'subcategory' && categoryFilter ? categoryFilter : undefined
     });
     const categories = useOptions('/procurement/masters/category/list', 'category_id');
+    const units = useOptions('/procurement/masters/unit/list', 'name');
 
     const [users, setUsers] = useState<UserOption[]>([]);
     useEffect(() => {
@@ -103,6 +107,10 @@ export default function MastersPage({ searchParams }: { searchParams?: QueryPara
                 payload.manager_email = form.get('manager_email');
             }
             if (kind === 'unit') payload.symbol = form.get('symbol');
+            if (kind === 'item') {
+                payload.specification = form.get('specification');
+                payload.unit = form.get('unit');
+            }
 
             if (editing) {
                 await post(`/procurement/masters/${kind}/update`, { ...payload, [cfg.id]: editing[cfg.id] });
@@ -171,6 +179,10 @@ export default function MastersPage({ searchParams }: { searchParams?: QueryPara
         columns.push({ key: 'manager_name', header: 'Manager', render: (r) => r.manager_name || '—' });
     }
     if (kind === 'unit') columns.push({ key: 'symbol', header: 'Symbol', render: (r) => r.symbol || '—' });
+    if (kind === 'item') {
+        columns.push({ key: 'specification', header: 'Specification', render: (r) => r.specification || '—' });
+        columns.push({ key: 'unit', header: 'Unit', render: (r) => r.unit || '—' });
+    }
     if (isAdmin) {
         columns.push({
             key: 'assigned',
@@ -323,6 +335,27 @@ export default function MastersPage({ searchParams }: { searchParams?: QueryPara
                                 </Field>
                             </>
                         )}
+                        {kind === 'item' && (
+                            <>
+                                <Field label="Specification">
+                                    <Input name="specification" defaultValue={editing?.specification ?? ''} />
+                                </Field>
+                                <Field label="Unit">
+                                    {units.length ? (
+                                        <Select
+                                            name="unit"
+                                            defaultValue={editing?.unit ?? ''}
+                                            options={editing?.unit && !units.some((unit) => unit.value === editing.unit)
+                                                ? [{ value: editing.unit, label: editing.unit }, ...units]
+                                                : units}
+                                            placeholder="Select unit"
+                                        />
+                                    ) : (
+                                        <Input name="unit" defaultValue={editing?.unit ?? ''} placeholder="Nos" />
+                                    )}
+                                </Field>
+                            </>
+                        )}
                         <Field label="Description" className="sm:col-span-2">
                             <Textarea name="description" rows={2} defaultValue={editing?.description ?? ''} />
                         </Field>
@@ -375,7 +408,7 @@ export default function MastersPage({ searchParams }: { searchParams?: QueryPara
                 onClose={() => setDeleting(null)}
                 size="sm"
                 title={`Delete ${deleting?.name ?? ''}?`}
-                description="Entries already used on RFQs, budgets or orders cannot be deleted - deactivate them instead."
+                description={kind === 'item' ? 'Existing RFQs keep their saved item details.' : 'Entries already used on RFQs, budgets or orders cannot be deleted - deactivate them instead.'}
                 footer={
                     <>
                         <button type="button" className="btn-ghost" onClick={() => setDeleting(null)}>

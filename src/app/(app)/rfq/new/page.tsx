@@ -11,11 +11,12 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/Toast';
 import { post } from '@/lib/api';
 import { isProcurementAdminRole, useAuth } from '@/lib/auth';
-import { useList, useOptions, useResource } from '@/lib/hooks';
+import { useDebounced, useList, useOptions, useResource } from '@/lib/hooks';
 import { formatDateTime, formatMoney } from '@/lib/format';
 
 type Item = {
     key: string;
+    master_id: string;
     name: string;
     specification: string;
     quantity: string;
@@ -24,10 +25,17 @@ type Item = {
     required_date: string;
 };
 
+type ItemMaster = {
+    item_id: string;
+    name: string;
+    specification: string | null;
+    unit: string | null;
+};
+
 const STEPS = ['Basic Details', 'Items', 'Vendors', 'Expiry & Terms', 'Review & Send'];
 
 function blankItem(): Item {
-    return { key: Math.random().toString(36).slice(2), name: '', specification: '', quantity: '1', unit: 'Nos', expected_price: '', required_date: '' };
+    return { key: Math.random().toString(36).slice(2), master_id: '', name: '', specification: '', quantity: '1', unit: 'Nos', expected_price: '', required_date: '' };
 }
 
 export default function NewRfqPage() {
@@ -54,6 +62,9 @@ function RfqForm() {
     const departments = useOptions('/procurement/masters/department/list', 'department_id');
     const categories = useOptions('/procurement/masters/category/list', 'category_id');
     const units = useOptions('/procurement/masters/unit/list', 'name');
+    const [itemSearch, setItemSearch] = useState('');
+    const debouncedItemSearch = useDebounced(itemSearch);
+    const itemMaster = useList<ItemMaster>('/procurement/masters/item/list', { search: debouncedItemSearch }, { limit: 200 });
     const vendorList = useList<any>('/procurement/vendors/list', { status: 'active' }, { limit: 200 });
     const existing = useResource<any>(editId ? '/procurement/rfq/detail' : null, { rfq_id: editId || undefined });
     const editData = existing.data;
@@ -96,6 +107,7 @@ function RfqForm() {
         });
         setItems((editData.items || []).map((item: any) => ({
             key: item.rfq_item_id || Math.random().toString(36).slice(2),
+            master_id: '',
             name: item.name || '',
             specification: item.specification || '',
             quantity: String(item.quantity || ''),
@@ -310,6 +322,24 @@ function RfqForm() {
 
                 {step === 2 && (
                     <div className="space-y-3">
+                        <div className="flex flex-wrap items-end gap-3">
+                            <Field label="Search item master" className="min-w-0 flex-1">
+                                <Input value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} placeholder="Search item name or specification" />
+                            </Field>
+                            {user?.role === 'Procurement Admin' && (
+                                <Link href="/masters?tab=item" target="_blank" rel="noopener noreferrer" className="btn-ghost">
+                                    <Plus className="h-4 w-4" />
+                                    Manage items
+                                </Link>
+                            )}
+                            <button type="button" className="btn-ghost" onClick={itemMaster.reload} disabled={itemMaster.loading}>
+                                Refresh items
+                            </button>
+                        </div>
+                        {itemMaster.error && <p role="alert" className="text-[12px] text-rose-600">Could not load item master: {itemMaster.error}</p>}
+                        {!itemMaster.loading && !itemMaster.error && !itemMaster.rows.length && (
+                            <p className="text-[12px] text-muted">{itemSearch ? 'No matching items.' : 'No items available. Ask a Procurement Admin to add items in Master Data.'}</p>
+                        )}
                         {items.map((item, index) => (
                             <div key={item.key} className="rounded-xl border border-line p-4">
                                 <div className="mb-3 flex items-center justify-between">
@@ -326,10 +356,36 @@ function RfqForm() {
                                     )}
                                 </div>
                                 <div className="grid gap-3 sm:grid-cols-4">
+                                    <Field label="Select from item master" className="sm:col-span-4">
+                                        <Select
+                                            value={item.master_id}
+                                            onChange={(e) => {
+                                                const selected = itemMaster.rows.find((row) => row.item_id === e.target.value);
+                                                if (selected) {
+                                                    updateItem(item.key, {
+                                                        master_id: selected.item_id,
+                                                        name: selected.name,
+                                                        specification: selected.specification || '',
+                                                        unit: selected.unit || 'Nos'
+                                                    });
+                                                } else {
+                                                    updateItem(item.key, { master_id: '' });
+                                                }
+                                            }}
+                                            options={[
+                                                ...(item.master_id && !itemMaster.rows.some((row) => row.item_id === item.master_id)
+                                                    ? [{ value: item.master_id, label: item.name }]
+                                                    : []),
+                                                ...itemMaster.rows.map((row) => ({ value: row.item_id, label: row.name }))
+                                            ]}
+                                            placeholder={itemMaster.loading ? 'Loading items...' : 'Select an item'}
+                                            aria-label={`Select item ${index + 1} from item master`}
+                                        />
+                                    </Field>
                                     <Field label="Item name" required className="sm:col-span-2">
                                         <Input
                                             value={item.name}
-                                            onChange={(e) => updateItem(item.key, { name: e.target.value })}
+                                            onChange={(e) => updateItem(item.key, { name: e.target.value, master_id: '' })}
                                             placeholder="Laptop"
                                         />
                                     </Field>
