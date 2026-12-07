@@ -29,6 +29,19 @@ import { formatDate } from '@/lib/format';
 const AR_CONTROL_ACCOUNT = '1200';
 const PAGE = 50;
 
+function displayResidentId(id: string) {
+    return /^00091\d{10}$/.test(id) ? id.slice(5) : id;
+}
+
+function resolveResidentId(input: string, residents: string[]) {
+    const value = input.trim();
+    if (residents.includes(value)) return value;
+
+    if (/^\d{10}$/.test(value)) return `00091${value}`;
+    if (/^\+?91\d{10}$/.test(value)) return `000${value.replace(/^\+/, '')}`;
+    return value;
+}
+
 type ResidentRow = {
     resident_id: string;
     unit_id: string | null;
@@ -334,11 +347,11 @@ function ResidentStatementCard({
     asOfDate: string;
     onInvoice: (invoiceId: string) => void;
 }) {
-    const [draft, setDraft] = useState(residentId);
+    const [draft, setDraft] = useState(displayResidentId(residentId));
     const [prevResidentId, setPrevResidentId] = useState(residentId);
     if (prevResidentId !== residentId) {
         setPrevResidentId(residentId);
-        setDraft(residentId);
+        setDraft(displayResidentId(residentId));
     }
 
     const { data: s, loading, error } = useReport<ResidentStatement>(residentId ? 'ar/resident-statement' : null, undefined, {
@@ -357,7 +370,7 @@ function ResidentStatementCard({
                     className="flex gap-2"
                     onSubmit={(e) => {
                         e.preventDefault();
-                        onResidentChange(draft.trim());
+                        onResidentChange(resolveResidentId(draft, residents));
                     }}
                 >
                     <input
@@ -370,7 +383,7 @@ function ResidentStatementCard({
                     />
                     <datalist id="ar-resident-options">
                         {residents.map((r) => (
-                            <option key={r} value={r} />
+                            <option key={r} value={displayResidentId(r)} />
                         ))}
                     </datalist>
                     <button type="submit" className="btn-primary h-9 text-[13px]" disabled={!draft.trim()}>
