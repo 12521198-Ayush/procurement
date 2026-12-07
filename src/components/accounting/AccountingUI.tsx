@@ -1,8 +1,21 @@
 'use client';
 
 import clsx from 'clsx';
-import { AlertTriangle, CalendarDays, CheckCircle2, Search } from 'lucide-react';
-import { PRESETS, TYPE_STYLE, presetPeriod, type AccountType, type Period, type PresetKey } from '@/lib/accounting';
+import { AlertTriangle, CalendarDays, CheckCircle2, Search, X } from 'lucide-react';
+import { Card, EmptyState } from '@/components/ui/Card';
+import {
+    PRESETS,
+    TYPE_STYLE,
+    formatINR,
+    formatINRCompact,
+    percentOf,
+    presetPeriod,
+    type AccountType,
+    type AgingBucket,
+    type Period,
+    type PresetKey
+} from '@/lib/accounting';
+import { formatDate } from '@/lib/format';
 
 export const TOOLTIP_STYLE = { borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 };
 
@@ -153,5 +166,220 @@ export function PeriodPicker({
                 />
             </div>
         </div>
+    );
+}
+
+export function AsOfPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+    return (
+        <div className="flex h-9 w-fit items-center gap-1.5 rounded-lg border border-line bg-white px-2.5 shadow-sm">
+            <CalendarDays className="h-4 w-4 text-slate-400" />
+            <span className="text-[12px] text-slate-500">As of</span>
+            <input
+                type="date"
+                aria-label="As of date"
+                value={value}
+                onChange={(e) => e.target.value && onChange(e.target.value)}
+                className="bg-transparent text-[12px] text-slate-700 outline-none"
+            />
+        </div>
+    );
+}
+
+export const AGING_BUCKETS: { key: AgingBucket; label: string; color: string; pill: string }[] = [
+    { key: '0_to_30_days', label: '0–30 days', color: '#10b981', pill: 'bg-emerald-50 text-emerald-700' },
+    { key: '31_to_60_days', label: '31–60 days', color: '#fbb12c', pill: 'bg-amber-50 text-amber-700' },
+    { key: '61_to_90_days', label: '61–90 days', color: '#f97316', pill: 'bg-orange-50 text-orange-700' },
+    { key: 'over_90_days', label: '90+ days', color: '#f43f5e', pill: 'bg-rose-50 text-rose-700' }
+];
+
+export function AgePill({ bucket, days }: { bucket: AgingBucket; days: number }) {
+    const b = AGING_BUCKETS.find((x) => x.key === bucket) ?? AGING_BUCKETS[0];
+    return (
+        <span className={clsx('rounded-full px-2 py-0.5 text-[11px] font-semibold', b.pill)}>
+            {days} day{days === 1 ? '' : 's'}
+        </span>
+    );
+}
+
+export function AgingProfile({ buckets, total, className }: { buckets: Record<AgingBucket, number>; total: number; className?: string }) {
+    return (
+        <Card className={className}>
+            <div className="mb-4 flex items-center justify-between">
+                <h3 className="section-title">Ageing profile</h3>
+                <span className="text-[11px] text-muted">By days since invoice</span>
+            </div>
+            <div className="flex h-3 overflow-hidden rounded-full bg-slate-100">
+                {AGING_BUCKETS.map((b) => (
+                    <div key={b.key} style={{ width: `${percentOf(buckets[b.key], total)}%`, background: b.color }} title={b.label} />
+                ))}
+            </div>
+            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {AGING_BUCKETS.map((b) => (
+                    <div key={b.key} className="rounded-xl border border-line p-3.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                            <span className="h-2 w-2 rounded-full" style={{ background: b.color }} />
+                            {b.label}
+                        </div>
+                        <p className="mt-1.5 text-lg font-semibold tracking-tight text-ink" title={formatINR(buckets[b.key])}>
+                            {formatINRCompact(buckets[b.key])}
+                        </p>
+                        <p className="text-[11px] text-slate-400">{percentOf(buckets[b.key], total)}% of total</p>
+                    </div>
+                ))}
+            </div>
+        </Card>
+    );
+}
+
+export type LedgerRow = {
+    key: string;
+    date: string;
+    reference?: React.ReactNode;
+    description: string;
+    debit: number;
+    credit: number;
+    balance: number;
+};
+
+export function LedgerTable({
+    rows,
+    opening,
+    emptyTitle,
+    emptyHint
+}: {
+    rows: LedgerRow[];
+    opening?: number;
+    emptyTitle: string;
+    emptyHint?: string;
+}) {
+    if (!rows.length && opening === undefined) return <EmptyState title={emptyTitle} hint={emptyHint} />;
+    return (
+        <div className="overflow-x-auto">
+            <table className="w-full">
+                <thead className="bg-slate-50/80">
+                    <tr>
+                        <th className="th">Date</th>
+                        <th className="th">Reference</th>
+                        <th className="th">Description</th>
+                        <th className="th text-right">Debit</th>
+                        <th className="th text-right">Credit</th>
+                        <th className="th text-right">Balance</th>
+                    </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                    {opening !== undefined && (
+                        <tr className="bg-slate-50/60">
+                            <td className="td text-muted" colSpan={5}>
+                                Opening balance
+                            </td>
+                            <td className="td text-right font-semibold tabular-nums text-ink">{formatINR(opening)}</td>
+                        </tr>
+                    )}
+                    {rows.map((r) => (
+                        <tr key={r.key} className="hover:bg-slate-50/60">
+                            <td className="td whitespace-nowrap text-muted">{formatDate(r.date)}</td>
+                            <td className="td">{r.reference ?? <span className="text-slate-400">—</span>}</td>
+                            <td className="td max-w-[420px] text-[12px] text-slate-600">{r.description}</td>
+                            <td className="td text-right tabular-nums">{r.debit ? formatINR(r.debit) : <span className="text-slate-300">—</span>}</td>
+                            <td className="td text-right tabular-nums">{r.credit ? formatINR(r.credit) : <span className="text-slate-300">—</span>}</td>
+                            <td className={clsx('td text-right font-semibold tabular-nums', r.balance < 0 ? 'text-rose-600' : 'text-ink')}>
+                                {formatINR(r.balance)}
+                            </td>
+                        </tr>
+                    ))}
+                    {!rows.length && (
+                        <tr>
+                            <td colSpan={6}>
+                                <EmptyState title={emptyTitle} hint={emptyHint} />
+                            </td>
+                        </tr>
+                    )}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+export function LinkButton({ children, onClick, mono = false }: { children: React.ReactNode; onClick: () => void; mono?: boolean }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className={clsx('text-left font-medium text-brand-700 hover:underline', mono && 'font-mono text-[12px]')}
+        >
+            {children}
+        </button>
+    );
+}
+
+/** Invoice-level drill-down shared by the A/R and A/P invoice balance endpoints. */
+export function BalanceDetail({
+    title,
+    subtitle,
+    total,
+    settled,
+    settledLabel,
+    outstanding,
+    facts,
+    loading,
+    error,
+    onClose
+}: {
+    title: string;
+    subtitle?: string;
+    total?: number;
+    settled?: number;
+    settledLabel: string;
+    outstanding?: number;
+    facts?: { label: string; value: React.ReactNode }[];
+    loading: boolean;
+    error: string | null;
+    onClose: () => void;
+}) {
+    const pct = total ? percentOf(settled ?? 0, total) : 0;
+    return (
+        <Card>
+            <div className="flex items-start justify-between gap-3">
+                <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Invoice balance</p>
+                    <h3 className="mt-0.5 font-mono text-[14px] font-semibold text-ink">{title}</h3>
+                    {subtitle && <p className="text-[12px] text-muted">{subtitle}</p>}
+                </div>
+                <button type="button" className="btn-ghost h-8 px-2" onClick={onClose} aria-label="Close invoice balance">
+                    <X className="h-4 w-4" />
+                </button>
+            </div>
+            {loading ? (
+                <div className="mt-4 h-20 animate-pulse rounded-xl bg-slate-100" />
+            ) : error ? (
+                <EmptyState title="Could not load the invoice balance" hint={error} />
+            ) : (
+                <>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                        <SummaryTile label="Invoice amount" value={formatINR(total)} accent="border-l-slate-400" />
+                        <SummaryTile label={settledLabel} value={formatINR(settled)} accent="border-l-emerald-500" hint={`${pct}% settled`} />
+                        <SummaryTile
+                            label="Outstanding"
+                            value={formatINR(outstanding)}
+                            accent={outstanding ? 'border-l-rose-500' : 'border-l-emerald-500'}
+                            hint={outstanding ? undefined : 'Fully settled'}
+                        />
+                    </div>
+                    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                        <div className="h-full rounded-full bg-emerald-500" style={{ width: `${clampPct(pct)}%` }} />
+                    </div>
+                    {!!facts?.length && (
+                        <dl className="mt-4 grid gap-x-6 gap-y-2 text-[12px] sm:grid-cols-2 lg:grid-cols-4">
+                            {facts.map((f) => (
+                                <div key={f.label}>
+                                    <dt className="text-muted">{f.label}</dt>
+                                    <dd className="break-all font-medium text-ink">{f.value || '—'}</dd>
+                                </div>
+                            ))}
+                        </dl>
+                    )}
+                </>
+            )}
+        </Card>
     );
 }

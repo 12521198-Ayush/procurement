@@ -15,13 +15,14 @@ import { LifecycleStepper, NextStepCard, RelatedDocuments, type NextStep } from 
 import { api, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useResource } from '@/lib/hooks';
+import { syncPaymentToAccounts } from '@/lib/accounts-sync';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 
 const PAYABLE_PI = ['approved', 'payment_pending', 'partially_paid'];
 
 export default function PurchaseOrderDetailPage({ params, searchParams }: { params: { id: string }; searchParams?: { tab?: string; action?: string } }) {
     const { id } = params;
-    const { can } = useAuth();
+    const { can, activePremiseId } = useAuth();
     const toast = useToast();
     const { data, loading, error, reload } = useResource<any>('/procurement/purchase-orders/detail', { po_id: id });
     const life = useResource<any>('/procurement/lifecycle/detail', { po_id: id });
@@ -81,6 +82,19 @@ export default function PurchaseOrderDetailPage({ params, searchParams }: { para
             if (form.get('mark_paid') === 'on') {
                 const settled = await post('/procurement/payments/mark-paid', { payment_id: created.payment_id });
                 toast.success(settled.receipt ? `Payment recorded - receipt ${settled.receipt.receipt_number} issued` : 'Payment recorded');
+                const pi = payablePis.find((p: any) => p.proforma_id === form.get('proforma_id'));
+                await syncPaymentToAccounts(
+                    toast,
+                    activePremiseId,
+                    {
+                        po_id: id,
+                        payment_number: created.payment_number,
+                        proforma_number: pi?.proforma_number,
+                        amount_minor: created.amount_minor ?? Math.round(Number(form.get('amount')) * 100),
+                        reference_number: String(form.get('reference_number') || '') || null
+                    },
+                    data?.purchase_order?.vendor_id
+                );
             } else {
                 toast.success('Payment initiated');
             }
@@ -372,7 +386,11 @@ export default function PurchaseOrderDetailPage({ params, searchParams }: { para
                                                         type="button"
                                                         className="text-[12px] font-medium text-brand-600 hover:underline"
                                                         disabled={busy}
-                                                        onClick={() => run('/procurement/payments/mark-paid', { payment_id: p.payment_id }, 'Payment marked as paid')}
+                                                        onClick={async () => {
+                                                            if (await run('/procurement/payments/mark-paid', { payment_id: p.payment_id }, 'Payment marked as paid')) {
+                                                                await syncPaymentToAccounts(toast, activePremiseId, { ...p, po_id: po.po_id }, po.vendor_id);
+                                                            }
+                                                        }}
                                                     >
                                                         Mark paid
                                                     </button>

@@ -18,6 +18,7 @@ import {
 import {
     ACCOUNT_TYPES,
     TYPE_STYLE,
+    dayLabel,
     formatINR,
     formatINRCompact,
     percentOf,
@@ -233,9 +234,9 @@ function EquationCard({ bs }: { bs: BalanceSheet }) {
                     </div>
                 </div>
             </div>
-            {bs.summary.current_year_earnings !== 0 && (
+            {bs.summary.accumulated_earnings !== 0 && (
                 <p className="mt-4 text-[11px] leading-relaxed text-muted">
-                    Equity includes {formatINR(bs.summary.current_year_earnings)} of current-year earnings.
+                    Equity includes {formatINR(bs.summary.accumulated_earnings)} of accumulated earnings.
                 </p>
             )}
         </Card>
@@ -297,7 +298,7 @@ export function ProfitAndLossView({ pnl }: { pnl: ProfitAndLoss }) {
     return (
         <div className="grid gap-4 lg:grid-cols-3">
             <Card padded={false} className="overflow-hidden lg:col-span-2">
-                <StatementHeader title="Income & Expenditure Statement" period={pnl.period} />
+                <StatementHeader title="Income & Expenditure Statement" caption={periodLabel(pnl.period)} />
                 <StatementSection title="Revenue" color={TYPE_STYLE.Revenue.color} lines={pnl.details.revenue} base={total_revenue} baseLabel="of revenue" />
                 <TotalRow label="Total revenue" value={total_revenue} />
                 <StatementSection title="Expenses" color={TYPE_STYLE.Expense.color} lines={pnl.details.expenses} base={total_revenue} baseLabel="of revenue" />
@@ -370,13 +371,13 @@ export function BalanceSheetView({ bs }: { bs: BalanceSheet }) {
         <div className="space-y-4">
             <div className="grid gap-4 lg:grid-cols-2">
                 <Card padded={false} className="overflow-hidden">
-                    <StatementHeader title="Assets" period={bs.period} icon={Wallet} />
+                    <StatementHeader title="Assets" caption={`As of ${dayLabel(bs.as_of_date)}`} icon={Wallet} />
                     <StatementSection title="Assets" color={TYPE_STYLE.Asset.color} lines={bs.details.assets} base={s.total_assets} baseLabel="of assets" />
                     <GrandRow label="Total assets" value={s.total_assets} color={TYPE_STYLE.Asset.color} />
                 </Card>
 
                 <Card padded={false} className="overflow-hidden">
-                    <StatementHeader title="Liabilities & Equity" period={bs.period} icon={Scale} />
+                    <StatementHeader title="Liabilities & Equity" caption={`As of ${dayLabel(bs.as_of_date)}`} icon={Scale} />
                     <StatementSection
                         title="Liabilities"
                         color={TYPE_STYLE.Liability.color}
@@ -640,7 +641,7 @@ export function ChartOfAccountsView({
 
 /* ---------------------------------------------------------- Statement parts */
 
-function StatementHeader({ title, period, icon: Icon = BookOpen }: { title: string; period: Period; icon?: typeof BookOpen }) {
+function StatementHeader({ title, caption, icon: Icon = BookOpen }: { title: string; caption: string; icon?: typeof BookOpen }) {
     return (
         <div className="flex items-center justify-between gap-3 border-b border-line bg-gradient-to-r from-slate-50 to-white px-5 py-4">
             <div className="flex items-center gap-3">
@@ -649,7 +650,7 @@ function StatementHeader({ title, period, icon: Icon = BookOpen }: { title: stri
                 </span>
                 <div>
                     <h3 className="section-title">{title}</h3>
-                    <p className="text-[11px] text-muted">{periodLabel(period)}</p>
+                    <p className="text-[11px] text-muted">{caption}</p>
                 </div>
             </div>
         </div>

@@ -1,0 +1,1549 @@
+{
+  "info": {
+    "_postman_id": "7a3bce71-cc19-4d2a-a981-8a4d31d2b6e9",
+    "name": "Servizing Accounting Reports - Krisumi Test",
+    "description": "Read-only GET requests for Servizing accounting reports. Configured for premise e133a420-f17d-11f1-9f35-037cf398a19a and the AR/AP test transactions posted on 2026-12-06. Set collection variable baseUrl and optional api_token as needed. The report endpoints are GET only; this collection does not create or modify accounting transactions.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{api_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://www.servizing.com",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "premise_id",
+      "value": "e133a420-f17d-11f1-9f35-037cf398a19a",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "startDate",
+      "value": "2026-12-01",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "endDate",
+      "value": "2026-12-06",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "asOfDate",
+      "value": "2026-12-06",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "resident_id",
+      "value": "000918588868604",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "unit_id",
+      "value": "A-001",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "vendor_id",
+      "value": "DEMO-VENDOR-001",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "account_id",
+      "value": "1200",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "invoice_reference_id",
+      "value": "AR-MAINT-20261206154013-01",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "ap_invoice_number",
+      "value": "AP-SVC-20261206154013-01",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "api_token",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Core Financial Statements",
+      "item": [
+        {
+          "name": "Chart of Accounts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/chart-of-accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "chart-of-accounts"
+              ]
+            },
+            "description": "Lists the shared Chart of Accounts. No query parameters are read by this handler."
+          },
+          "response": []
+        },
+        {
+          "name": "Trial Balance",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/trial-balance?premise_id={{premise_id}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "trial-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "Premise filter (optional in handler; included here).",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "Required. Closing balances through this date.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Requires endDate in YYYY-MM-DD. Includes all journal activity through endDate."
+          },
+          "response": []
+        },
+        {
+          "name": "Profit and Loss",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/profit-and-loss?premise_id={{premise_id}}&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "profit-and-loss"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "Premise filter.",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "Required period start, YYYY-MM-DD.",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "Required period end, YYYY-MM-DD.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Requires startDate and endDate in YYYY-MM-DD."
+          },
+          "response": []
+        },
+        {
+          "name": "Balance Sheet",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/balance-sheet?premise_id={{premise_id}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "balance-sheet"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "Premise filter (optional in handler; included here).",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "Required. Cumulative balances through this date.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Requires endDate in YYYY-MM-DD."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "02 - General Ledger",
+      "item": [
+        {
+          "name": "General Ledger - AR Control 1200",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=1200&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "1200",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "All four query parameters are required. Change account_id to inspect another ledger account."
+          },
+          "response": []
+        },
+        {
+          "name": "General Ledger - AP Control 2000",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=2000&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "2000",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "General Ledger - Bank 1001",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=1001&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "1001",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "General Ledger - Maintenance Revenue 4000",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=4000&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "4000",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "General Ledger - Interest Revenue 4030",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=4030&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "4030",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "General Ledger - Late Fee Revenue 4020",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=4020&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "4020",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "General Ledger - Output CGST 2010",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=2010&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "2010",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "General Ledger - Output SGST 2011",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=2011&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "2011",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "General Ledger - Expense 6000",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/general-ledger?premise_id={{premise_id}}&account_id=6000&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "general-ledger"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "account_id",
+                  "value": "6000",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "03 - Accounts Receivable (AR)",
+      "item": [
+        {
+          "name": "AR Aging",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ar-aging?premise_id={{premise_id}}&asOfDate={{asOfDate}}&ar_account_id=1200",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ar-aging"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "asOfDate",
+                  "value": "{{asOfDate}}",
+                  "description": "Optional; defaults to current date.",
+                  "disabled": false
+                },
+                {
+                  "key": "ar_account_id",
+                  "value": "1200",
+                  "description": "Optional; defaults to 1200.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AR Resident Statement - A-001",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ar/resident-statement?premise_id={{premise_id}}&resident_id={{resident_id}}&asOfDate={{asOfDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ar",
+                "resident-statement"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "resident_id",
+                  "value": "{{resident_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "asOfDate",
+                  "value": "{{asOfDate}}",
+                  "description": "Optional; defaults to current date.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AR Invoice Balance - Run 154013 Invoice 01",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ar/invoice-balance?premise_id={{premise_id}}&invoice_reference_id=AR-MAINT-20261206154013-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ar",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_reference_id",
+                  "value": "AR-MAINT-20261206154013-01",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AR Invoice Balance - Run 154013 Invoice 02",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ar/invoice-balance?premise_id={{premise_id}}&invoice_reference_id=AR-MAINT-20261206154013-02",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ar",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_reference_id",
+                  "value": "AR-MAINT-20261206154013-02",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AR Invoice Balance - Run 154013 Invoice 03",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ar/invoice-balance?premise_id={{premise_id}}&invoice_reference_id=AR-MAINT-20261206154013-03",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ar",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_reference_id",
+                  "value": "AR-MAINT-20261206154013-03",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AR Invoice Balance - Run 153933 Invoice 01",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ar/invoice-balance?premise_id={{premise_id}}&invoice_reference_id=AR-MAINT-20261206153933-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ar",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_reference_id",
+                  "value": "AR-MAINT-20261206153933-01",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AR Invoice Balance - Run 153933 Invoice 02",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ar/invoice-balance?premise_id={{premise_id}}&invoice_reference_id=AR-MAINT-20261206153933-02",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ar",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_reference_id",
+                  "value": "AR-MAINT-20261206153933-02",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AR Invoice Balance - Run 153933 Invoice 03",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ar/invoice-balance?premise_id={{premise_id}}&invoice_reference_id=AR-MAINT-20261206153933-03",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ar",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_reference_id",
+                  "value": "AR-MAINT-20261206153933-03",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "04 - Accounts Payable (AP)",
+      "item": [
+        {
+          "name": "AP Aging",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ap-aging?premise_id={{premise_id}}&asOfDate={{asOfDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ap-aging"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "asOfDate",
+                  "value": "{{asOfDate}}",
+                  "description": "Optional; defaults to current date.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AP Vendor Statement - ABC Technology Services",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ap/vendor-statement?premise_id={{premise_id}}&vendor_id={{vendor_id}}&asOfDate={{asOfDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ap",
+                "vendor-statement"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "vendor_id",
+                  "value": "{{vendor_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "asOfDate",
+                  "value": "{{asOfDate}}",
+                  "description": "Optional; defaults to current date.",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AP Invoice Balance - Invoice 01",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ap/invoice-balance?premise_id={{premise_id}}&vendor_id={{vendor_id}}&invoice_number=AP-SVC-20261206154013-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ap",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "vendor_id",
+                  "value": "{{vendor_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_number",
+                  "value": "AP-SVC-20261206154013-01",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AP Invoice Balance - Invoice 02",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ap/invoice-balance?premise_id={{premise_id}}&vendor_id={{vendor_id}}&invoice_number=AP-SVC-20261206154013-02",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ap",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "vendor_id",
+                  "value": "{{vendor_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_number",
+                  "value": "AP-SVC-20261206154013-02",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "AP Invoice Balance - Invoice 03",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/ap/invoice-balance?premise_id={{premise_id}}&vendor_id={{vendor_id}}&invoice_number=AP-SVC-20261206154013-03",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "ap",
+                "invoice-balance"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "vendor_id",
+                  "value": "{{vendor_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "invoice_number",
+                  "value": "AP-SVC-20261206154013-03",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "05 - GST and TDS Reports",
+      "item": [
+        {
+          "name": "GSTR-1 - Outward Supplies",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/gstr-1?premise_id={{premise_id}}&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "gstr-1"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Requires premise_id, startDate and endDate."
+          },
+          "response": []
+        },
+        {
+          "name": "GSTR-2B - Inward Supplies",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/gstr-2b?premise_id={{premise_id}}&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "gstr-2b"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Uses the common date-range filter; premise_id is optional in the shared date filter."
+          },
+          "response": []
+        },
+        {
+          "name": "GSTR-3B - Ledger Tax Summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/gstr-3b?premise_id={{premise_id}}&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "gstr-3b"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Requires premise_id and the common date range."
+          },
+          "response": []
+        },
+        {
+          "name": "TDS Summary (Form 26Q)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/tds?premise_id={{premise_id}}&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "tds"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Uses the common date-range filter; grouped by vendor PAN where available."
+          },
+          "response": []
+        },
+        {
+          "name": "TDS Register",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/tds-register?premise_id={{premise_id}}&startDate={{startDate}}&endDate={{endDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "tds-register"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "startDate",
+                  "value": "{{startDate}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "endDate",
+                  "value": "{{endDate}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Requires premise_id. startDate/endDate are optional."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "06 - Vendor TDS Profile",
+      "item": [
+        {
+          "name": "Get Vendor TDS Profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/reports/vendor-tds-profile?premise_id={{premise_id}}&vendor_id={{vendor_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "vendor-tds-profile"
+              ],
+              "query": [
+                {
+                  "key": "premise_id",
+                  "value": "{{premise_id}}",
+                  "description": "",
+                  "disabled": false
+                },
+                {
+                  "key": "vendor_id",
+                  "value": "{{vendor_id}}",
+                  "description": "",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Requires premise_id and vendor_id."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

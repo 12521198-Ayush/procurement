@@ -13,6 +13,7 @@ import DocumentPanel from '@/components/procurement/DocumentPanel';
 import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounced, useList } from '@/lib/hooks';
+import { syncPaymentToAccounts } from '@/lib/accounts-sync';
 import { formatDate, formatMoney } from '@/lib/format';
 
 type Payment = {
@@ -40,7 +41,7 @@ const TABS = [
 ];
 
 export default function PaymentsPage({ searchParams }: { searchParams?: { status?: string; tab?: string } }) {
-    const { can } = useAuth();
+    const { can, activePremiseId } = useAuth();
     const toast = useToast();
     const [tab, setTab] = useState(searchParams?.tab || searchParams?.status || '');
     const [search, setSearch] = useState('');
@@ -61,6 +62,7 @@ export default function PaymentsPage({ searchParams }: { searchParams?: { status
             await post('/procurement/payments/mark-paid', { payment_id: payment.payment_id });
             toast.success(`${payment.payment_number} marked as paid`);
             list.reload();
+            await syncPaymentToAccounts(toast, activePremiseId, payment);
         } catch (err: any) {
             toast.error(err.message);
         }

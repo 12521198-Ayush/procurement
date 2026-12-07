@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { ArrowDownLeft, ArrowUpRight, FileInput, FileOutput, Landmark, Minus, ReceiptIndianRupee, Equal } from 'lucide-react';
 import { Card, CardHeader, EmptyState } from '@/components/ui/Card';
 import { ReportSkeleton, SearchBox, SummaryTile } from '@/components/accounting/AccountingUI';
-import { formatINR, periodLabel, useReport, type Gstr1, type Gstr2b, type Gstr3b, type Period, type TaxSplit, type TdsReport } from '@/lib/accounting';
+import { formatINR, periodLabel, useReport, type Gstr1, type Gstr2b, type Gstr3b, type Period, type TaxSplit, type TdsRegister, type TdsReport } from '@/lib/accounting';
 import { formatDate } from '@/lib/format';
 
 type GstView = '3b' | '1' | '2b';
@@ -358,7 +358,7 @@ const HIDDEN_KEYS = new Set(['_id', '__v', 'premise_id']);
 const MONEY_KEY = /amount|value|tds|tax|paid|total|balance|deducted/i;
 const DATE_KEY = /date|_at$/i;
 
-function humanise(key: string) {
+export function humanise(key: string) {
     return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bTds\b/g, 'TDS').replace(/\bPan\b/g, 'PAN');
 }
 
@@ -369,6 +369,196 @@ function renderCell(key: string, value: unknown) {
     if (typeof value === 'string' && DATE_KEY.test(key)) return formatDate(value);
     if (typeof value === 'object') return JSON.stringify(value);
     return String(value);
+}
+
+export function GenericValue({ name, value }: { name: string; value: unknown }) {
+    return <>{renderCell(name, value)}</>;
+}
+
+type TdsView = '26q' | 'register';
+
+export function TdsReports({ period }: { period: Period }) {
+    const [view, setView] = useState<TdsView>('26q');
+    return (
+        <div className="space-y-4">
+            <div className="flex w-fit rounded-lg border border-line bg-white p-0.5 shadow-sm">
+                {(
+                    [
+                        { value: '26q', label: 'Form 26Q summary' },
+                        { value: 'register', label: 'TDS register' }
+                    ] as const
+                ).map((v) => (
+                    <button
+                        key={v.value}
+                        type="button"
+                        onClick={() => setView(v.value)}
+                        className={clsx(
+                            'rounded-md px-3 py-1.5 text-[12px] font-medium transition',
+                            view === v.value ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+                        )}
+                    >
+                        {v.label}
+                    </button>
+                ))}
+            </div>
+            {view === '26q' ? <TdsReportView period={period} /> : <TdsRegisterView period={period} />}
+        </div>
+    );
+}
+
+function TdsRegisterView({ period }: { period: Period }) {
+    const { data, loading, error } = useReport<TdsRegister>('tds-register', period);
+    const [query, setQuery] = useState('');
+
+    const rows = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        return (data?.transactions ?? []).filter(
+            (r) =>
+                !q ||
+                r.invoice_number?.toLowerCase().includes(q) ||
+                r.vendor_name?.toLowerCase().includes(q) ||
+                r.vendor_pan?.toLowerCase().includes(q)
+        );
+    }, [data, query]);
+
+    if (loading) return <ReportSkeleton compact />;
+    if (error || !data) return <ErrorCard title="Could not load the TDS register" error={error} />;
+
+    const s = data.summary;
+
+    return (
+        <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <SummaryTile label="Deductions" value={String(s.transaction_count)} accent="border-l-slate-400" />
+                <SummaryTile label="TDS deducted" value={formatINR(s.total_deducted)} accent="border-l-violet-500" />
+                <SummaryTile label="Deposited" value={formatINR(s.total_deposited)} accent="border-l-emerald-500" />
+                <SummaryTile
+                    label="Pending deposit"
+                    value={formatINR(s.outstanding_deposit)}
+                    accent={s.outstanding_deposit ? 'border-l-rose-500' : 'border-l-emerald-500'}
+                    hint="Deducted but not yet paid to the government"
+                />
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-3">
+                <Card padded={false} className="overflow-hidden lg:col-span-2">
+                    <TableToolbar title="By vendor" period={period} />
+                    {data.vendor_summary.length ? (
+                        <div className="overflow-x-auto">
+                            <table className="w-full">
+                                <thead className="bg-slate-50/80">
+                                    <tr>
+                                        <th className="th">Vendor</th>
+                                        <th className="th">PAN</th>
+                                        <th className="th text-right">Deducted</th>
+                                        <th className="th text-right">Deposited</th>
+                                        <th className="th text-right">Pending</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-line">
+                                    {data.vendor_summary.map((v) => (
+                                        <tr key={v.vendor_id} className="hover:bg-slate-50/60">
+                                            <td className="td">
+                                                <p className="font-medium text-ink">{v.vendor_name}</p>
+                                                <p className="font-mono text-[11px] text-muted">{v.vendor_id}</p>
+                                            </td>
+                                            <td className="td font-mono text-[12px]">{v.vendor_pan || '—'}</td>
+                                            <td className="td text-right tabular-nums">{formatINR(v.total_deducted)}</td>
+                                            <td className="td text-right tabular-nums">{formatINR(v.total_deposited)}</td>
+                                            <td className="td text-right font-semibold tabular-nums text-ink">{formatINR(v.outstanding_deposit)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : (
+                        <EmptyState title="No vendors with TDS in this period" />
+                    )}
+                </Card>
+
+                <Card>
+                    <CardHeader title="By section" />
+                    {data.section_summary.length ? (
+                        <ul className="space-y-2.5">
+                            {data.section_summary.map((sec) => (
+                                <li key={sec.section_code} className="flex items-center justify-between rounded-xl border border-line px-3.5 py-2.5">
+                                    <div>
+                                        <HsnChip code={sec.section_code} />
+                                        <p className="mt-1 text-[11px] text-muted">
+                                            {sec.transaction_count} deduction{sec.transaction_count === 1 ? '' : 's'}
+                                        </p>
+                                    </div>
+                                    <div className="text-right">
+                                        <p className="text-[13px] font-semibold tabular-nums text-ink">{formatINR(sec.total_deducted)}</p>
+                                        <p className="text-[11px] text-muted">{formatINR(sec.outstanding_deposit)} pending</p>
+                                    </div>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <EmptyState title="No sections" />
+                    )}
+                </Card>
+            </div>
+
+            <Card padded={false} className="overflow-hidden">
+                <TableToolbar title="Deductions" period={period}>
+                    <SearchBox value={query} onChange={setQuery} placeholder="Bill no., vendor or PAN" />
+                </TableToolbar>
+                {rows.length ? (
+                    <div className="overflow-x-auto">
+                        <table className="w-full">
+                            <thead className="bg-slate-50/80">
+                                <tr>
+                                    <th className="th">Date</th>
+                                    <th className="th">Bill</th>
+                                    <th className="th">Vendor</th>
+                                    <th className="th">Section</th>
+                                    <th className="th text-right">Taxable base</th>
+                                    <th className="th text-right">Rate</th>
+                                    <th className="th text-right">TDS</th>
+                                    <th className="th">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-line">
+                                {rows.map((r) => (
+                                    <tr key={r.transaction_id} className="hover:bg-slate-50/60">
+                                        <td className="td whitespace-nowrap text-muted">{formatDate(r.deduction_date)}</td>
+                                        <td className="td font-mono text-[12px]">{r.invoice_number}</td>
+                                        <td className="td">
+                                            <p className="font-medium text-ink">{r.vendor_name}</p>
+                                            <p className="font-mono text-[11px] text-muted">{r.vendor_pan}</p>
+                                        </td>
+                                        <td className="td">
+                                            <HsnChip code={r.section_code} />
+                                        </td>
+                                        <td className="td text-right tabular-nums">{formatINR(r.taxable_base)}</td>
+                                        <td className="td text-right tabular-nums">{r.rate}%</td>
+                                        <td className="td text-right font-semibold tabular-nums text-ink">{formatINR(r.amount)}</td>
+                                        <td className="td">
+                                            <span
+                                                className={clsx(
+                                                    'rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                                                    r.status === 'DEPOSITED' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                                                )}
+                                            >
+                                                {humanise(r.status.toLowerCase())}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : (
+                    <EmptyState
+                        title={query ? 'No deductions match your search' : 'No TDS deducted in this period'}
+                        hint="TDS withheld on vendor bills is listed here with its deposit status."
+                    />
+                )}
+            </Card>
+        </div>
+    );
 }
 
 export function TdsReportView({ period }: { period: Period }) {
