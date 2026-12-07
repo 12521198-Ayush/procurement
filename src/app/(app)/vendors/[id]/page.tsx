@@ -1,17 +1,22 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Building2, FileText, Mail, MapPin, Phone, Receipt, ShoppingCart, Star } from 'lucide-react';
+import { ArrowLeft, Building2, FileText, Mail, MapPin, Pencil, Phone, Receipt, ShoppingCart, Star } from 'lucide-react';
 import { Card, CardHeader, EmptyState } from '@/components/ui/Card';
 import StatusPill from '@/components/ui/StatusPill';
+import VendorFormModal from '@/components/procurement/VendorFormModal';
+import { useAuth } from '@/lib/auth';
 import { useResource } from '@/lib/hooks';
 import { formatDate, formatMoney } from '@/lib/format';
 
 export default function VendorDetailPage({ params }: { params: { id: string } }) {
     const { id } = params;
-    const { data, loading, error } = useResource<any>('/procurement/vendors/detail', { vendor_id: id });
+    const { can } = useAuth();
+    const [editOpen, setEditOpen] = useState(false);
+    const { data, loading, error, reload } = useResource<any>('/procurement/vendors/detail', { vendor_id: id });
 
-    if (loading) {
+    if (loading && !data) {
         return <div className="h-64 animate-pulse rounded-xl bg-slate-200" />;
     }
 
@@ -63,12 +68,20 @@ export default function VendorDetailPage({ params }: { params: { id: string } })
                         </div>
                     </div>
 
-                    <dl className="grid grid-cols-2 gap-x-8 gap-y-2 text-[13px]">
-                        <dt className="text-muted">GST</dt>
-                        <dd className="font-medium text-ink">{vendor.gst_number || '—'}</dd>
-                        <dt className="text-muted">PAN</dt>
-                        <dd className="font-medium text-ink">{vendor.pan_number || '—'}</dd>
-                    </dl>
+                    <div className="flex items-start gap-6">
+                        <dl className="grid grid-cols-2 gap-x-8 gap-y-2 text-[13px]">
+                            <dt className="text-muted">GST</dt>
+                            <dd className="font-medium text-ink">{vendor.gst_number || '—'}</dd>
+                            <dt className="text-muted">PAN</dt>
+                            <dd className="font-medium text-ink">{vendor.pan_number || '—'}</dd>
+                        </dl>
+                        {can('VENDOR_EDIT') && (
+                            <button type="button" className="btn-ghost" onClick={() => setEditOpen(true)}>
+                                <Pencil className="h-4 w-4" />
+                                Edit vendor
+                            </button>
+                        )}
+                    </div>
                 </div>
 
                 {vendor.categories?.length > 0 && (
@@ -135,6 +148,8 @@ export default function VendorDetailPage({ params }: { params: { id: string } })
                     )}
                 </Card>
             </div>
+
+            <VendorFormModal open={editOpen} vendor={vendor} onClose={() => setEditOpen(false)} onSaved={reload} />
         </div>
     );
 }

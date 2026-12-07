@@ -2,28 +2,16 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Building2, Eye, Plus } from 'lucide-react';
+import { Eye, Pencil, Plus } from 'lucide-react';
 import DataTable, { type Column } from '@/components/ui/DataTable';
-import Modal, { SubmitButton } from '@/components/ui/Modal';
 import StatusPill from '@/components/ui/StatusPill';
 import { FilterBar, PageHeader } from '@/components/ui/PageHeader';
-import { Field, Input, Select, Textarea } from '@/components/ui/Field';
+import { Select } from '@/components/ui/Field';
 import { useToast } from '@/components/ui/Toast';
+import VendorFormModal, { stripMobilePrefix, type VendorRecord as Vendor } from '@/components/procurement/VendorFormModal';
 import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounced, useList, useOptions } from '@/lib/hooks';
-
-type Vendor = {
-    vendor_id: string;
-    company_name: string;
-    contact_person: string;
-    email: string;
-    mobile: string;
-    city: string | null;
-    gst_number: string | null;
-    status: string;
-    categories: { category_id: string; name: string }[];
-};
 
 const STATUS_OPTIONS = [
     { value: 'active', label: 'Active' },
@@ -50,7 +38,6 @@ export default function VendorsPage() {
 
     const [editing, setEditing] = useState<Vendor | null>(null);
     const [open, setOpen] = useState(false);
-    const [busy, setBusy] = useState(false);
 
     function openCreate() {
         setEditing(null);
@@ -60,42 +47,6 @@ export default function VendorsPage() {
     function openEdit(vendor: Vendor) {
         setEditing(vendor);
         setOpen(true);
-    }
-
-    async function save(form: FormData) {
-        setBusy(true);
-        try {
-            const payload: Record<string, unknown> = {
-                company_name: form.get('company_name'),
-                contact_person: form.get('contact_person'),
-                email: form.get('email'),
-                mobile: form.get('mobile'),
-                address: form.get('address'),
-                city: form.get('city'),
-                state: form.get('state'),
-                gst_number: form.get('gst_number'),
-                pan_number: form.get('pan_number'),
-                bank_name: form.get('bank_name'),
-                bank_account_number: form.get('bank_account_number'),
-                bank_ifsc: form.get('bank_ifsc'),
-                notes: form.get('notes'),
-                category_ids: form.getAll('category_ids')
-            };
-
-            if (editing) {
-                await post('/procurement/vendors/update', { ...payload, vendor_id: editing.vendor_id });
-                toast.success('Vendor updated');
-            } else {
-                await post('/procurement/vendors/create', payload);
-                toast.success('Vendor added');
-            }
-            setOpen(false);
-            list.reload();
-        } catch (err: any) {
-            toast.error(err.message);
-        } finally {
-            setBusy(false);
-        }
     }
 
     async function changeStatus(vendor: Vendor, next: string) {
@@ -166,6 +117,20 @@ export default function VendorsPage() {
                         <Eye className="h-4 w-4" />
                     </Link>
                     {can('VENDOR_EDIT') && (
+                        <button
+                            type="button"
+                            className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                            aria-label={`Edit ${v.company_name}`}
+                            title="Edit vendor"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                openEdit(v);
+                            }}
+                        >
+                            <Pencil className="h-4 w-4" />
+                        </button>
+                    )}
+                    {can('VENDOR_EDIT') && (
                         <select
                             className="h-8 rounded-lg border border-line bg-white px-2 text-[12px] text-slate-600"
                             value={v.status}
@@ -234,106 +199,12 @@ export default function VendorsPage() {
                 onPageChange={list.setPage}
             />
 
-            <Modal
-                open={open}
-                onClose={() => setOpen(false)}
-                title={editing ? 'Edit vendor' : 'Add vendor'}
-                description="Vendors receive RFQ links by email and their passcode by SMS, so both must be correct."
-                size="lg"
-                footer={
-                    <>
-                        <button type="button" className="btn-ghost" onClick={() => setOpen(false)}>
-                            Cancel
-                        </button>
-                        <SubmitButton form="vendor-form" type="submit" busy={busy}>
-                            {editing ? 'Save changes' : 'Add vendor'}
-                        </SubmitButton>
-                    </>
-                }
-            >
-                <form
-                    id="vendor-form"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        save(new FormData(e.currentTarget));
-                    }}
-                    className="grid gap-4 sm:grid-cols-2"
-                >
-                    <Field label="Company name" required>
-                        <Input name="company_name" defaultValue={editing?.company_name} required />
-                    </Field>
-                    <Field label="Contact person" required>
-                        <Input name="contact_person" defaultValue={editing?.contact_person} required />
-                    </Field>
-                    <Field label="Email" required hint="RFQ invitations are sent here.">
-                        <Input name="email" type="email" defaultValue={editing?.email} required />
-                    </Field>
-                    <Field label="Mobile" required hint="Used for the one-time passcode.">
-                        <Input name="mobile" defaultValue={editing ? stripPrefix(editing.mobile) : ''} required />
-                    </Field>
-                    <Field label="Address" className="sm:col-span-2">
-                        <Input name="address" />
-                    </Field>
-                    <Field label="City">
-                        <Input name="city" defaultValue={editing?.city ?? ''} />
-                    </Field>
-                    <Field label="State">
-                        <Input name="state" />
-                    </Field>
-                    <Field label="GST number">
-                        <Input name="gst_number" defaultValue={editing?.gst_number ?? ''} />
-                    </Field>
-                    <Field label="PAN">
-                        <Input name="pan_number" />
-                    </Field>
-                    <Field label="Bank name">
-                        <Input name="bank_name" />
-                    </Field>
-                    <Field label="Account number">
-                        <Input name="bank_account_number" />
-                    </Field>
-                    <Field label="IFSC">
-                        <Input name="bank_ifsc" />
-                    </Field>
-                    <Field label="Categories" className="sm:col-span-2">
-                        <div className="flex flex-wrap gap-2 rounded-lg border border-line p-3">
-                            {categories.length ? (
-                                categories.map((c) => (
-                                    <label
-                                        key={c.value}
-                                        className="flex cursor-pointer items-center gap-2 rounded-md bg-slate-50 px-2.5 py-1.5 text-[12px] text-slate-700"
-                                    >
-                                        <input
-                                            type="checkbox"
-                                            name="category_ids"
-                                            value={c.value}
-                                            defaultChecked={editing?.categories?.some((x) => x.category_id === c.value)}
-                                            className="h-3.5 w-3.5 rounded border-line text-brand-600"
-                                        />
-                                        {c.label}
-                                    </label>
-                                ))
-                            ) : (
-                                <p className="text-[12px] text-slate-400">
-                                    No categories yet — create them under Categories first.
-                                </p>
-                            )}
-                        </div>
-                    </Field>
-                    <Field label="Notes" className="sm:col-span-2">
-                        <Textarea name="notes" rows={2} />
-                    </Field>
-                </form>
-            </Modal>
+            <VendorFormModal open={open} vendor={editing} onClose={() => setOpen(false)} onSaved={list.reload} />
         </div>
     );
 }
 
-function stripPrefix(mobile: string) {
-    return String(mobile || '').replace(/^000?91/, '');
-}
-
 function formatMobile(mobile: string) {
-    const digits = stripPrefix(mobile);
+    const digits = stripMobilePrefix(mobile);
     return digits ? '+91 ' + digits : '—';
 }
