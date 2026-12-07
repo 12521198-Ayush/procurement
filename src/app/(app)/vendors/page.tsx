@@ -12,6 +12,11 @@ import { useToast } from '@/components/ui/Toast';
 import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounced, useList, useOptions } from '@/lib/hooks';
+import { TDS_SECTIONS, presetPeriod, saveVendorTdsProfile } from '@/lib/accounting';
+import { maskAccount, useVendorBankAccounts } from '@/lib/vendor-banks';
+
+const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const NO_BANK = { id: '', name: '', number: '', ifsc: '' };
 
 type Vendor = {
     vendor_id: string;
@@ -33,7 +38,7 @@ const STATUS_OPTIONS = [
 ];
 
 export default function VendorsPage() {
-    const { can } = useAuth();
+    const { can, activePremiseId } = useAuth();
     const toast = useToast();
 
     const [search, setSearch] = useState('');
@@ -51,18 +56,34 @@ export default function VendorsPage() {
     const [editing, setEditing] = useState<Vendor | null>(null);
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [tds, setTds] = useState({ applicable: true, section: TDS_SECTIONS[0].value, rate: String(TDS_SECTIONS[0].rate) });
+    const [bank, setBank] = useState(NO_BANK);
+    const banks = useVendorBankAccounts({ enabled: open });
+
+    function pickBank(id: string) {
+        const a = banks.rows.find((r) => r.bank_account_id === id);
+        setBank(a ? { id, name: a.bank_name, number: a.account_number, ifsc: a.ifsc } : NO_BANK);
+    }
 
     function openCreate() {
         setEditing(null);
+        setTds({ applicable: true, section: TDS_SECTIONS[0].value, rate: String(TDS_SECTIONS[0].rate) });
+        setBank(NO_BANK);
         setOpen(true);
     }
 
     function openEdit(vendor: Vendor) {
         setEditing(vendor);
+        setBank(NO_BANK);
         setOpen(true);
     }
 
     async function save(form: FormData) {
+        const pan = String(form.get('pan_number') || '').trim().toUpperCase();
+        if (!editing && tds.applicable && !PAN.test(pan)) {
+            toast.error('Enter a valid PAN (e.g. ABCDE1234F) - it is needed for TDS.');
+            return;
+        }
         setBusy(true);
         try {
             const payload: Record<string, unknown> = {
@@ -74,7 +95,7 @@ export default function VendorsPage() {
                 city: form.get('city'),
                 state: form.get('state'),
                 gst_number: form.get('gst_number'),
-                pan_number: form.get('pan_number'),
+                pan_number: pan,
                 bank_name: form.get('bank_name'),
                 bank_account_number: form.get('bank_account_number'),
                 bank_ifsc: form.get('bank_ifsc'),
@@ -86,8 +107,9 @@ export default function VendorsPage() {
                 await post('/procurement/vendors/update', { ...payload, vendor_id: editing.vendor_id });
                 toast.success('Vendor updated');
             } else {
-                await post('/procurement/vendors/create', payload);
+                const created = await post<any>('/procurement/vendors/create', payload);
                 toast.success('Vendor added');
+                await createTdsProfile(created, String(payload.company_name || ''), pan);
             }
             setOpen(false);
             list.reload();
@@ -95,6 +117,28 @@ export default function VendorsPage() {
             toast.error(err.message);
         } finally {
             setBusy(false);
+        }
+    }
+
+    async function createTdsProfile(created: any, vendorName: string, pan: string) {
+        const vendorId = created?.vendor_id ?? created?.vendor?.vendor_id;
+        if (!vendorId || !activePremiseId) {
+            toast.error('Vendor added, but its TDS profile was not saved: no vendor ID came back.');
+            return;
+        }
+        try {
+            await saveVendorTdsProfile(activePremiseId, {
+                vendor_id: vendorId,
+                vendor_name: vendorName.trim(),
+                vendor_pan: pan,
+                tds_applicable: tds.applicable,
+                tds_section: tds.applicable ? tds.section : null,
+                tds_rate: tds.applicable ? Number(tds.rate) || 0 : 0,
+                effective_from: presetPeriod('fy').startDate
+            });
+            toast.info('TDS profile saved in accounts');
+        } catch (err: any) {
+            toast.error(`Vendor added, but its TDS profile was not saved: ${err.message}`);
         }
     }
 
@@ -283,18 +327,87 @@ export default function VendorsPage() {
                     <Field label="GST number">
                         <Input name="gst_number" defaultValue={editing?.gst_number ?? ''} />
                     </Field>
-                    <Field label="PAN">
-                        <Input name="pan_number" />
+                    <Field label="PAN" required={!editing && tds.applicable}>
+                        <Input name="pan_number" maxLength={10} className="uppercase" placeholder="ABCDE1234F" />
+                    </Field>
+                    <Field
+                        label="Bank account"
+                        className="sm:col-span-2"
+                        hint={
+                            banks.rows.length
+                                ? 'Pick a verified account from the master list, or leave blank to type the details.'
+                                : 'No verified accounts in the master list yet - type the details below.'
+                        }
+                    >
+                        <Select
+                            value={bank.id}
+                            onChange={(e) => pickBank(e.target.value)}
+                            placeholder={banks.loading ? 'Loading bank accounts…' : 'Enter manually'}
+                            options={banks.rows.map((a) => ({
+                                value: a.bank_account_id,
+                                label: `${a.account_holder_name} · ${a.bank_name} · ${maskAccount(a.account_number)} · ${a.ifsc}`
+                            }))}
+                        />
                     </Field>
                     <Field label="Bank name">
-                        <Input name="bank_name" />
+                        <Input name="bank_name" value={bank.name} readOnly={!!bank.id} className={bank.id ? 'bg-slate-50' : undefined} onChange={(e) => setBank({ ...bank, name: e.target.value })} />
                     </Field>
                     <Field label="Account number">
-                        <Input name="bank_account_number" />
+                        <Input
+                            name="bank_account_number"
+                            value={bank.number}
+                            readOnly={!!bank.id}
+                            className={bank.id ? 'bg-slate-50' : undefined}
+                            onChange={(e) => setBank({ ...bank, number: e.target.value })}
+                        />
                     </Field>
                     <Field label="IFSC">
-                        <Input name="bank_ifsc" />
+                        <Input
+                            name="bank_ifsc"
+                            value={bank.ifsc}
+                            readOnly={!!bank.id}
+                            className={bank.id ? 'bg-slate-50' : 'uppercase'}
+                            onChange={(e) => setBank({ ...bank, ifsc: e.target.value.toUpperCase() })}
+                        />
                     </Field>
+                    {!editing && (
+                        <div className="rounded-lg border border-line p-3 sm:col-span-2">
+                            <label className="flex items-center gap-2.5 text-[13px] font-medium text-ink">
+                                <input
+                                    type="checkbox"
+                                    checked={tds.applicable}
+                                    onChange={(e) => setTds({ ...tds, applicable: e.target.checked })}
+                                    className="h-4 w-4 rounded border-line text-brand-600"
+                                />
+                                Deduct TDS on this vendor&apos;s bills
+                            </label>
+                            {tds.applicable && (
+                                <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                                    <Field label="TDS section" required>
+                                        <Select
+                                            value={tds.section}
+                                            onChange={(e) => {
+                                                const s = TDS_SECTIONS.find((x) => x.value === e.target.value);
+                                                setTds({ ...tds, section: e.target.value, rate: s ? String(s.rate) : tds.rate });
+                                            }}
+                                            options={TDS_SECTIONS}
+                                        />
+                                    </Field>
+                                    <Field label="TDS rate (%)" required hint="Deducted on the taxable amount when a bill is booked.">
+                                        <Input
+                                            type="number"
+                                            min="0"
+                                            max="30"
+                                            step="0.01"
+                                            required
+                                            value={tds.rate}
+                                            onChange={(e) => setTds({ ...tds, rate: e.target.value })}
+                                        />
+                                    </Field>
+                                </div>
+                            )}
+                        </div>
+                    )}
                     <Field label="Categories" className="sm:col-span-2">
                         <div className="flex flex-wrap gap-2 rounded-lg border border-line p-3">
                             {categories.length ? (

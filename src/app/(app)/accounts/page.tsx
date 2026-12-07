@@ -2,18 +2,21 @@
 
 import { useState } from 'react';
 import clsx from 'clsx';
-import { CalendarClock, FilePlus2, RefreshCw } from 'lucide-react';
+import { FilePlus2, RefreshCw } from 'lucide-react';
 import { Card, EmptyState } from '@/components/ui/Card';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Tabs } from '@/components/ui/Tabs';
-import { PeriodPicker, ReportSkeleton } from '@/components/accounting/AccountingUI';
+import { AsOfPicker, PeriodPicker, ReportSkeleton } from '@/components/accounting/AccountingUI';
 import { BalanceSheetView, ChartOfAccountsView, Hero, Overview, ProfitAndLossView, TrialBalanceView } from '@/components/accounting/Statements';
-import { GstReports, TdsReportView } from '@/components/accounting/TaxReports';
+import { GstReports, TdsReports } from '@/components/accounting/TaxReports';
 import { PayablesAging } from '@/components/accounting/PayablesAging';
+import { ReceivablesAging } from '@/components/accounting/Receivables';
+import { GeneralLedgerView } from '@/components/accounting/GeneralLedger';
 import RecordInvoiceModal from '@/components/accounting/RecordInvoiceModal';
 import { useAuth } from '@/lib/auth';
 import {
     presetPeriod,
+    toISODate,
     useReport,
     type BalanceSheet,
     type ChartOfAccounts,
@@ -24,11 +27,13 @@ import {
 } from '@/lib/accounting';
 
 const STATEMENT_TABS = ['overview', 'pnl', 'bs', 'tb', 'coa'];
+const AS_OF_TABS = ['ar', 'ap'];
 
 export default function AccountsPage() {
     const { activePremiseId, activePremiseName } = useAuth();
     const [preset, setPreset] = useState<PresetKey | 'custom'>('fy');
     const [period, setPeriod] = useState<Period>(() => presetPeriod('fy'));
+    const [asOfDate, setAsOfDate] = useState(() => toISODate(new Date()));
     const [tab, setTab] = useState('overview');
     const [invoiceOpen, setInvoiceOpen] = useState(false);
     // Bumping this remounts the active tab so its own reports refetch.
@@ -81,8 +86,10 @@ export default function AccountsPage() {
                     { value: 'pnl', label: 'Profit & Loss' },
                     { value: 'bs', label: 'Balance Sheet' },
                     { value: 'tb', label: 'Trial Balance' },
+                    { value: 'gl', label: 'General Ledger' },
                     { value: 'gst', label: 'GST Returns' },
                     { value: 'tds', label: 'TDS' },
+                    { value: 'ar', label: 'Receivables Ageing' },
                     { value: 'ap', label: 'Payables Ageing' },
                     { value: 'coa', label: 'Chart of Accounts', count: coa.data?.count }
                 ]}
@@ -90,11 +97,8 @@ export default function AccountsPage() {
                 onChange={setTab}
             />
 
-            {tab === 'ap' ? (
-                <p className="flex items-center gap-1.5 text-[12px] text-muted">
-                    <CalendarClock className="h-4 w-4" />
-                    Ageing is always calculated as of today, so it ignores the date range.
-                </p>
+            {AS_OF_TABS.includes(tab) ? (
+                <AsOfPicker value={asOfDate} onChange={setAsOfDate} />
             ) : (
                 <PeriodPicker
                     period={period}
@@ -130,9 +134,11 @@ export default function AccountsPage() {
                         </div>
                     ))}
 
+                {tab === 'gl' && <GeneralLedgerView period={period} coa={coa.data} />}
                 {tab === 'gst' && <GstReports period={period} onRecordInvoice={() => setInvoiceOpen(true)} />}
-                {tab === 'tds' && <TdsReportView period={period} />}
-                {tab === 'ap' && <PayablesAging />}
+                {tab === 'tds' && <TdsReports period={period} />}
+                {tab === 'ar' && <ReceivablesAging asOfDate={asOfDate} />}
+                {tab === 'ap' && <PayablesAging asOfDate={asOfDate} />}
             </div>
 
             <RecordInvoiceModal

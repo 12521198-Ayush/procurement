@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, Eye, FolderOpen, Search, XCircle } from 'lucide-react';
+import { CheckCircle2, Eye, FolderOpen, Landmark, Search, XCircle } from 'lucide-react';
 import DataTable, { type Column } from '@/components/ui/DataTable';
 import Modal, { SubmitButton } from '@/components/ui/Modal';
 import StatusPill from '@/components/ui/StatusPill';
@@ -11,10 +11,14 @@ import { Field, Textarea } from '@/components/ui/Field';
 import { FilterBar, PageHeader } from '@/components/ui/PageHeader';
 import { useToast } from '@/components/ui/Toast';
 import DocumentPanel from '@/components/procurement/DocumentPanel';
+import RecordInvoiceModal from '@/components/accounting/RecordInvoiceModal';
 import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounced, useList } from '@/lib/hooks';
 import { formatDate, formatMoney } from '@/lib/format';
+import { formatINR, toISODate, useReport, type ApInvoiceBalance } from '@/lib/accounting';
+
+const BOOKED_PI = ['approved', 'payment_pending', 'partially_paid', 'paid'];
 
 type Pi = {
     proforma_id: string;
@@ -125,14 +129,21 @@ export default function ProformaInvoicesPage({ searchParams }: { searchParams?: 
 
 function PiDrawer({ id, canReview, onClose, onChanged }: { id: string; canReview: boolean; onClose: () => void; onChanged: () => void }) {
     const toast = useToast();
+    const { activePremiseId } = useAuth();
     const [data, setData] = useState<any>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [rejecting, setRejecting] = useState(false);
+    const [booking, setBooking] = useState<'approve' | 'post' | null>(null);
+    const [vendorId, setVendorId] = useState<string | null>(null);
 
     async function load() {
         try {
-            setData(await post('/procurement/proforma/detail', { proforma_id: id }));
+            const detail = await post('/procurement/proforma/detail', { proforma_id: id });
+            setData(detail);
+            const p = detail?.proforma_invoice;
+            if (p?.vendor_id) setVendorId(p.vendor_id);
+            else if (p?.po_id) setVendorId((await post<any>('/procurement/purchase-orders/detail', { po_id: p.po_id }))?.purchase_order?.vendor_id ?? null);
         } catch (err: any) {
             setError(err.message);
         }
@@ -150,8 +161,10 @@ function PiDrawer({ id, canReview, onClose, onChanged }: { id: string; canReview
             setRejecting(false);
             await load();
             onChanged();
+            return true;
         } catch (err: any) {
             toast.error(err.message);
+            return false;
         } finally {
             setBusy(false);
         }
@@ -159,6 +172,17 @@ function PiDrawer({ id, canReview, onClose, onChanged }: { id: string; canReview
 
     const pi = data?.proforma_invoice;
     const reviewable = pi && ['submitted', 'under_review'].includes(pi.status);
+    const bookable = !!pi && BOOKED_PI.includes(pi.status) && !!vendorId;
+    const accountsEntry = useReport<ApInvoiceBalance>(bookable ? 'ap/invoice-balance' : null, undefined, {
+        vendor_id: vendorId ?? '',
+        invoice_number: pi?.proforma_number ?? ''
+    });
+
+    const taxableMinor = pi
+        ? (pi.items || []).length
+            ? (pi.items as any[]).reduce((s, l) => s + (l.total_minor || 0) - (l.tax_minor || 0), 0)
+            : pi.grand_total_minor ?? pi.amount_minor
+        : 0;
 
     return (
         <Modal open onClose={onClose} title={pi ? `Proforma invoice ${pi.proforma_number}` : 'Proforma invoice'} description={pi ? `${pi.vendor_name} · ${pi.po_number}` : undefined} size="xl"
@@ -175,7 +199,7 @@ function PiDrawer({ id, canReview, onClose, onChanged }: { id: string; canReview
                             <XCircle className="h-4 w-4" />
                             Reject
                         </button>
-                        <button type="button" className="btn-primary" onClick={() => review('approve')} disabled={busy}>
+                        <button type="button" className="btn-primary" onClick={() => setBooking('approve')} disabled={busy}>
                             <CheckCircle2 className="h-4 w-4" />
                             Approve for payment
                         </button>
@@ -194,6 +218,23 @@ function PiDrawer({ id, canReview, onClose, onChanged }: { id: string; canReview
                         </Link>
                         {pi.review_remarks && <span className="text-[12px] text-rose-700">Review remarks: {pi.review_remarks}</span>}
                     </div>
+                    {bookable && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line px-3 py-2.5 text-[13px]">
+                            <span className="flex items-center gap-2 text-slate-600">
+                                <Landmark className="h-4 w-4 text-slate-400" />
+                                {accountsEntry.loading
+                                    ? 'Checking accounts payable…'
+                                    : accountsEntry.data
+                                      ? `Booked in accounts payable · ${formatINR(accountsEntry.data.outstanding)} outstanding`
+                                      : 'Not yet booked in accounts payable'}
+                            </span>
+                            {!accountsEntry.loading && !accountsEntry.data && canReview && (
+                                <button type="button" className="btn-ghost h-8 text-[12px]" onClick={() => setBooking('post')}>
+                                    Post to accounts
+                                </button>
+                            )}
+                        </div>
+                    )}
                     <dl className="grid gap-x-6 gap-y-2 text-[13px] sm:grid-cols-3">
                         <Info label="PO" value={pi.po_number} />
                         <Info label="RFQ" value={pi.rfq_number} />
@@ -296,6 +337,46 @@ function PiDrawer({ id, canReview, onClose, onChanged }: { id: string; canReview
                     </Field>
                 </form>
             </Modal>
+
+            {pi && (
+                <RecordInvoiceModal
+                    open={!!booking}
+                    onClose={() => setBooking(null)}
+                    onRecorded={accountsEntry.reload}
+                    premiseId={activePremiseId}
+                    preset={{
+                        vendor_id: vendorId ?? '',
+                        vendor_name: pi.vendor_name,
+                        invoice_number: pi.proforma_number,
+                        invoice_date: pi.invoice_date ? toISODate(new Date(pi.invoice_date)) : undefined,
+                        base_amount: (taxableMinor / 100).toFixed(2)
+                    }}
+                    title={booking === 'approve' ? 'Approve & book in accounts' : 'Book in accounts payable'}
+                    description={`Books ${pi.proforma_number} as a payable to ${pi.vendor_name}, with GST input credit and TDS from the vendor's profile.`}
+                    submitLabel={booking === 'approve' ? 'Approve & book' : 'Book invoice'}
+                    beforeSubmit={
+                        booking === 'approve'
+                            ? async () => {
+                                  if (!(await review('approve'))) throw new Error('The PI was not approved.');
+                              }
+                            : undefined
+                    }
+                    extraFooter={
+                        booking === 'approve' && (
+                            <button
+                                type="button"
+                                className="btn-ghost"
+                                disabled={busy}
+                                onClick={async () => {
+                                    if (await review('approve')) setBooking(null);
+                                }}
+                            >
+                                Approve only
+                            </button>
+                        )
+                    }
+                />
+            )}
         </Modal>
     );
 }

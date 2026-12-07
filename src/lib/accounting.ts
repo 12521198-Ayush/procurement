@@ -53,26 +53,166 @@ export type AgingBucket = '0_to_30_days' | '31_to_60_days' | '61_to_90_days' | '
 
 export type ApAging = {
     premise_id: string;
-    as_of_date: string;
-    report: Record<AgingBucket, number> & {
+    report: {
+        as_of_date: string;
         total_outstanding: number;
-        vendors: {
-            vendor_identifier: string;
+        buckets: Record<AgingBucket, number>;
+        invoices: {
+            vendor_id: string;
+            vendor_name: string;
+            invoice_number: string;
             last_invoice_date: string;
-            total_invoiced: number;
-            total_paid: number;
-            outstanding_balance: number;
+            invoiced: number;
+            paid_or_adjusted: number;
+            outstanding: number;
             days_outstanding: number;
             bucket: AgingBucket;
         }[];
     };
+    note?: string;
 };
 
+export type ArAging = {
+    premise_id: string;
+    as_of_date: string;
+    ar_account_id: string;
+    total_outstanding: number;
+    gross_invoice_outstanding: number;
+    total_unapplied_credits: number;
+    net_customer_receivable: number;
+    buckets: Record<AgingBucket, number>;
+    invoices: {
+        invoice_date: string;
+        customer_id: string;
+        invoice_number: string;
+        outstanding: number;
+        days_outstanding: number;
+        bucket: AgingBucket;
+    }[];
+    unapplied_customer_credits: Record<string, unknown>[];
+    note?: string;
+};
+
+export type ResidentStatement = {
+    premise_id: string;
+    resident_id: string;
+    as_of_date: string;
+    total_debits: number;
+    total_credits: number;
+    closing_receivable_balance: number;
+    transaction_count: number;
+    transactions: {
+        date: string;
+        transaction_id: string;
+        source_system: string;
+        description: string;
+        document_type: string;
+        reference_id: string;
+        invoice_reference_id: string | null;
+        unit_id: string | null;
+        debit: number;
+        credit: number;
+        balance: number;
+    }[];
+    note?: string;
+};
+
+export type ArInvoiceBalance = {
+    invoice_reference_id: string;
+    resident_id: string;
+    unit_id: string;
+    invoice_amount: number;
+    credits_applied: number;
+    outstanding: number;
+    transaction_id: string;
+    invoice_date: string;
+    source_system: string;
+};
+
+export type VendorStatement = {
+    premise_id: string;
+    vendor_id: string;
+    as_of_date: string;
+    total_invoices: number;
+    total_payments_and_adjustments: number;
+    closing_payable_balance: number;
+    transaction_count: number;
+    transactions: {
+        date: string;
+        transaction_id: string;
+        source_system: string;
+        invoice_number: string | null;
+        description: string;
+        debit: number;
+        credit: number;
+        payable_balance: number;
+    }[];
+};
+
+export type ApInvoiceBalance = {
+    vendor_id: string;
+    invoice_number: string;
+    invoice_date: string;
+    source_system: string;
+    invoice_amount: number;
+    paid_amount: number;
+    outstanding: number;
+    transaction_id: string;
+};
+
+export type GeneralLedger = {
+    account_id: string;
+    account: { account_id: string; account_name: string; account_type: AccountType; normal_balance?: string } | null;
+    period: Period & { account_id: string };
+    opening_balance: number;
+    closing_balance: number;
+    period_movement: number;
+    transactions: {
+        transaction_id: string;
+        transaction_date: string;
+        source_system: string;
+        description: string;
+        line_description?: string;
+        entry_type: 'DEBIT' | 'CREDIT';
+        amount: number;
+        running_balance: number;
+    }[];
+    note?: string;
+};
+
+type TdsTotals = { total_deducted: number; total_deposited: number; outstanding_deposit: number; transaction_count: number };
+
+export type TdsRegister = {
+    filters: { startDate?: string; endDate?: string; status?: string };
+    summary: TdsTotals;
+    vendor_summary: (TdsTotals & { vendor_id: string; vendor_name: string; vendor_pan: string })[];
+    section_summary: (TdsTotals & { section_code: string })[];
+    transactions: {
+        transaction_id: string;
+        vendor_id: string;
+        vendor_name: string;
+        vendor_pan: string;
+        invoice_number: string;
+        section_code: string;
+        taxable_base: number;
+        rate: number;
+        amount: number;
+        deduction_date: string;
+        status: string;
+        financial_year: string;
+    }[];
+};
+
+// The vendor TDS profile shape is not published yet, so it is rendered generically.
+export type VendorTdsProfile = Record<string, unknown>;
+
 export type VendorInvoiceInput = {
+    vendor_id: string;
     vendor_name: string;
     vendor_gstin: string;
     premise_gst: string;
     invoice_number: string;
+    invoice_date: string;
     hsn_sac_code: string;
     base_amount: number;
     expense_account_id: string;
@@ -86,7 +226,7 @@ export type StatementLine = {
 };
 
 export type TrialBalance = {
-    period: Period;
+    as_of_date: string;
     is_balanced: boolean;
     grand_total_debits: number;
     grand_total_credits: number;
@@ -108,13 +248,13 @@ export type ProfitAndLoss = {
 };
 
 export type BalanceSheet = {
-    period: Period;
+    as_of_date: string;
     is_balanced: boolean;
     summary: {
         total_assets: number;
         total_liabilities: number;
         total_equity: number;
-        current_year_earnings: number;
+        accumulated_earnings: number;
         total_liabilities_and_equity: number;
     };
     details: { assets: StatementLine[]; liabilities: StatementLine[]; equity: StatementLine[] };
@@ -157,18 +297,28 @@ async function fetchReport<T>(path: string, params: Record<string, string>, sign
     return res.json();
 }
 
-/** Every report is scoped to the society selected in the top bar. */
-export function useReport<T>(path: string, period?: Period) {
+/**
+ * Every report is scoped to the society selected in the top bar.
+ * Pass `path: null` to hold off until the caller has the other required parameters.
+ */
+export function useReport<T>(path: string | null, period?: Period, extra?: Record<string, string>) {
     const { activePremiseId } = useAuth();
     const [data, setData] = useState<T | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(path !== null);
     const [error, setError] = useState<string | null>(null);
     const [nonce, setNonce] = useState(0);
 
     const start = period?.startDate;
     const end = period?.endDate;
+    const extraKey = extra ? JSON.stringify(extra) : '';
 
     useEffect(() => {
+        if (path === null) {
+            setData(null);
+            setLoading(false);
+            setError(null);
+            return;
+        }
         if (!activePremiseId) {
             setData(null);
             setLoading(false);
@@ -179,6 +329,7 @@ export function useReport<T>(path: string, period?: Period) {
         const controller = new AbortController();
         const params: Record<string, string> = { premise_id: activePremiseId };
         if (start && end) Object.assign(params, { startDate: start, endDate: end });
+        if (extraKey) Object.assign(params, JSON.parse(extraKey));
 
         setLoading(true);
         setError(null);
@@ -192,19 +343,69 @@ export function useReport<T>(path: string, period?: Period) {
             .finally(() => !controller.signal.aborted && setLoading(false));
 
         return () => controller.abort();
-    }, [path, start, end, nonce, activePremiseId]);
+    }, [path, start, end, extraKey, nonce, activePremiseId]);
 
     return { data, loading, error, reload: () => setNonce((n) => n + 1) };
 }
 
 export async function recordVendorInvoice(premiseId: string, input: VendorInvoiceInput) {
-    const res = await fetch(`${BASE_URL}/invoice`, {
+    return postAccounts('invoice', { premise_id: premiseId, ...input });
+}
+
+async function postAccounts(path: string, body: Record<string, unknown>) {
+    const res = await fetch(`${BASE_URL}/${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ premise_id: premiseId, ...input })
+        body: JSON.stringify(body)
     });
     if (!res.ok) throw await readError(res);
-    return res.json().catch(() => ({}));
+    const data = await res.json().catch(() => ({}));
+    if (data?.success === false) throw new Error(data.error || 'The accounts service rejected the request.');
+    return data;
+}
+
+export const TDS_SECTIONS = [
+    { value: '194C', label: '194C · Contractors', rate: 2 },
+    { value: '194J', label: '194J · Professional / technical fees', rate: 10 },
+    { value: '194I', label: '194I · Rent', rate: 10 },
+    { value: '194H', label: '194H · Commission / brokerage', rate: 2 },
+    { value: '194Q', label: '194Q · Purchase of goods', rate: 0.1 }
+];
+
+export type VendorTdsProfileInput = {
+    vendor_id: string;
+    vendor_name: string;
+    vendor_pan: string;
+    tds_applicable: boolean;
+    tds_section: string | null;
+    tds_rate: number;
+    effective_from: string;
+};
+
+export async function saveVendorTdsProfile(premiseId: string, input: VendorTdsProfileInput) {
+    return postAccounts('vendor-tds-profile', {
+        premise_id: premiseId,
+        ...input,
+        deduction_basis: 'TAXABLE_AMOUNT',
+        deduction_trigger: 'INVOICE_BOOKING',
+        effective_to: null,
+        is_active: true
+    });
+}
+
+/** Bank account the society pays vendors from in the shared chart of accounts. */
+export const AP_BANK_ACCOUNT_ID = '1001';
+
+export type ApPaymentInput = {
+    vendor_id: string;
+    invoice_number: string;
+    amount: number;
+    payment_date: string;
+    payment_reference: string;
+};
+
+export async function recordApPayment(premiseId: string, input: ApPaymentInput) {
+    return postAccounts('ap-payment', { premise_id: premiseId, bank_account_id: AP_BANK_ACCOUNT_ID, ...input });
 }
 
 // This ledger reports whole rupees (with paise as decimals), unlike procurement's integer paise.
@@ -267,9 +468,11 @@ export function presetPeriod(key: PresetKey, today = new Date()): Period {
 }
 
 export function periodLabel(p: Period) {
-    const fmt = (s: string) =>
-        new Date(`${s}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-    return `${fmt(p.startDate)} – ${fmt(p.endDate)}`;
+    return `${dayLabel(p.startDate)} – ${dayLabel(p.endDate)}`;
+}
+
+export function dayLabel(s: string) {
+    return new Date(`${s.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 export function percentOf(part: number, whole: number) {
