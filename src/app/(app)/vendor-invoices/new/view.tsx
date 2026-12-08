@@ -15,8 +15,8 @@ import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useOptions } from '@/lib/hooks';
 import { formatMoney } from '@/lib/format';
-import { getVendorTdsTerms, toISODate, useReport, type ChartOfAccounts, type TdsTerms } from '@/lib/accounting';
-import { postInvoiceToAccounts, type BookedInvoice } from '@/lib/accounts-sync';
+import { AP_BANK_ACCOUNT_ID, getVendorTdsTerms, toISODate, useReport, type ChartOfAccounts, type TdsTerms } from '@/lib/accounting';
+import { postInvoiceToAccounts, postPaymentsToAccounts, type BookedInvoice, type VoucherPayment } from '@/lib/accounts-sync';
 import type { QueryParams } from '@/lib/search-params';
 
 const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -37,6 +37,33 @@ const INVOICE_TYPES = [
 ];
 
 type Line = { description: string; quantity: string; rate: string };
+// Sentinel PO choice for bills that never went through a purchase order.
+const DIRECT = 'direct';
+const PAY_MODES = [
+    { value: 'bank_transfer', label: 'Bank transfer (NEFT/RTGS)' },
+    { value: 'upi', label: 'UPI' },
+    { value: 'cheque', label: 'Cheque' },
+    { value: 'cash', label: 'Cash' }
+];
+const TERMS = [
+    { value: '0', label: 'Due immediately' },
+    { value: '15', label: '15 days' },
+    { value: '30', label: '30 days' },
+    { value: '45', label: '45 days' },
+    { value: '60', label: '60 days' },
+    { value: '90', label: '90 days' },
+    { value: 'custom', label: 'Pick a date' }
+];
+const COMMON_HSN = [
+    { code: '9985', label: 'Security & support services' },
+    { code: '9987', label: 'Maintenance & repair' },
+    { code: '998713', label: 'Equipment AMC' },
+    { code: '9983', label: 'Professional & technical services' },
+    { code: '9954', label: 'Construction services' },
+    { code: '9997', label: 'Other services' },
+    { code: '3926', label: 'Plastic items / access cards' },
+    { code: '8528', label: 'CCTV / monitors' }
+];
 type Po = { po_id: string; po_number: string; status: string; grand_total_minor: number; currency: string };
 type Context = {
     purchase_order: Po & { vendor_id: string; vendor_name: string };
@@ -84,7 +111,6 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
     const [poId, setPoId] = useState(searchParams.po_id || '');
     const [grnId, setGrnId] = useState('');
     const [vendorGstin, setVendorGstin] = useState('');
-    const [vendorPan, setVendorPan] = useState('');
     const [societyGstin, setSocietyGstin] = useState('');
     const [invoiceNumber, setInvoiceNumber] = useState('');
     const [invoiceDate, setInvoiceDate] = useState(toISODate(new Date()));
@@ -105,11 +131,24 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
     const [busy, setBusy] = useState<'' | 'draft' | 'post' | 'sync'>('');
     const [touched, setTouched] = useState(false);
     const [previewOpen, setPreviewOpen] = useState(false);
+    const [terms, setTerms] = useState('30');
+    const [showTax, setShowTax] = useState(false);
+    const [hsnChoice, setHsnChoice] = useState('');
+    const [poItems, setPoItems] = useState<{ name: string; quantity: number; unit_price_minor: number }[]>([]);
+    const [alreadyPaid, setAlreadyPaid] = useState(false);
+    const [paidDate, setPaidDate] = useState(toISODate(new Date()));
+    const [paidMode, setPaidMode] = useState('bank_transfer');
+    const [paidAccount, setPaidAccount] = useState(AP_BANK_ACCOUNT_ID);
+    const [paidRef, setPaidRef] = useState('');
+    const [paidResult, setPaidResult] = useState<{ voucher: string; pending: VoucherPayment[]; error: string } | null>(null);
 
     const vendors = useOptions('/procurement/vendors/list', 'vendor_id', 'company_name');
     const coa = useReport<ChartOfAccounts>('chart-of-accounts');
     const expenseAccounts = (coa.data?.accounts ?? []).filter((a) => a.account_type === 'Expense');
     const expenseAccount = expenseAccounts.find((a) => a.account_id === expenseAccountId);
+    const fundingAccounts = (coa.data?.accounts ?? []).filter(
+        (a) => a.account_type === 'Asset' && (/^(BANK|CASH)$/i.test(a.account_subtype || '') || /bank|cash/i.test(a.account_name))
+    );
     const booked = saved?.status === 'approved';
     const locked = booked || !!busy;
 
@@ -124,7 +163,7 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
             .then((inv) => {
                 setSaved(inv);
                 setVendorId(inv.vendor_id);
-                setPoId(inv.po_id);
+                setPoId(inv.po_id || DIRECT);
                 setGrnId(inv.grn_id || '');
                 setVendorGstin(inv.vendor_gstin || '');
                 setSocietyGstin(inv.society_gstin || '');
@@ -135,6 +174,8 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                 setInvoiceType(inv.invoice_type || 'tax_invoice');
                 setDescription(inv.description || '');
                 setHsn(inv.hsn_sac_code || '');
+                setHsnChoice(!inv.hsn_sac_code ? '' : COMMON_HSN.some((c) => c.code === inv.hsn_sac_code) ? inv.hsn_sac_code : 'other');
+                setTerms(inv.due_date ? 'custom' : '0');
                 setExpenseAccountId(inv.expense_account_id || '');
                 setLines(inv.lines.map((l) => ({ description: l.description, quantity: String(l.quantity), rate: (l.rate_minor / 100).toFixed(2) })));
                 if (inv.status === 'approved') {
@@ -148,7 +189,7 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
 
     // A PO deep link brings its vendor with it.
     useEffect(() => {
-        if (!poId || vendorId) return;
+        if (!poId || poId === DIRECT || vendorId) return;
         post<any>('/procurement/purchase-orders/detail', { po_id: poId })
             .then((d) => d?.purchase_order?.vendor_id && setVendorId(d.purchase_order.vendor_id))
             .catch(() => undefined);
@@ -166,7 +207,6 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                 if (cancelled) return;
                 const gst = String(d?.vendor?.gst_number || '').toUpperCase();
                 if (gst) setVendorGstin((g) => g || gst);
-                setVendorPan(String(d?.vendor?.pan_number || ''));
             })
             .catch(() => undefined);
         return () => {
@@ -195,7 +235,7 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
     }, [vendorId, activePremiseId, saved?.status]);
 
     useEffect(() => {
-        if (!poId) {
+        if (!poId || poId === DIRECT) {
             setContext(null);
             return;
         }
@@ -210,6 +250,38 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
     }, [poId, saved?.tax_invoice_id]);
 
     const currency = context?.purchase_order.currency || 'INR';
+
+    useEffect(() => {
+        if (!poId || poId === DIRECT) {
+            setPoItems([]);
+            return;
+        }
+        let cancelled = false;
+        post<any>('/procurement/purchase-orders/detail', { po_id: poId })
+            .then((d) => {
+                if (cancelled) return;
+                setPoItems((d?.items || []).map((it: any) => ({ name: String(it.name || it.item_name || 'Item'), quantity: Number(it.quantity) || 1, unit_price_minor: Number(it.unit_price_minor) || 0 })));
+            })
+            .catch(() => !cancelled && setPoItems([]));
+        return () => {
+            cancelled = true;
+        };
+    }, [poId]);
+
+    useEffect(() => {
+        if (terms === 'custom' || !invoiceDate) return;
+        const due = new Date(invoiceDate);
+        due.setDate(due.getDate() + Number(terms));
+        setDueDate(toISODate(due));
+    }, [terms, invoiceDate]);
+
+    function addPoItem(choice: string) {
+        if (!choice) return;
+        const picked = choice === 'all' ? poItems : [poItems[Number(choice)]];
+        const added = picked.map((it) => ({ description: it.name, quantity: String(it.quantity), rate: (it.unit_price_minor / 100).toFixed(2) }));
+        // Replace the untouched starter row rather than leaving it empty.
+        setLines((ls) => [...ls.filter((l) => l.description.trim() || l.rate), ...added]);
+    }
     const figures = useMemo(() => {
         const rows = lines.map((l) => {
             const taxable = Math.round(paise(l.rate) * (Number(l.quantity) || 0));
@@ -229,7 +301,13 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
     const errors = useMemo(() => {
         const e: Record<string, string> = {};
         if (!vendorId) e.vendor = 'Choose the vendor';
-        if (!poId) e.po = 'Choose the purchase order';
+        if (!poId) e.po = 'Choose the purchase order, or "No purchase order"';
+        if (alreadyPaid && !booked) {
+            if (!paidDate) e.paidDate = 'Required';
+            else if (invoiceDate && paidDate < invoiceDate) e.paidDate = 'Paid before the invoice date? Use the invoice date';
+            if (!paidAccount) e.paidAccount = 'Choose the account';
+            if (paidMode !== 'cash' && !paidRef.trim()) e.paidRef = 'Enter the UTR / cheque / UPI reference';
+        }
         if (!GSTIN.test(vendorGstin)) e.vendorGstin = 'Enter a valid 15-character GSTIN';
         if (!GSTIN.test(societyGstin)) e.societyGstin = 'Enter a valid 15-character GSTIN';
         if (!invoiceNumber.trim()) e.invoiceNumber = 'Required';
@@ -246,6 +324,8 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
         return e;
     }, [vendorId, poId, vendorGstin, societyGstin, invoiceNumber, invoiceDate, bookingDate, dueDate, hsn, expenseAccountId, lines, context, figures.gross, currency]);
     const show = (k: string) => (touched ? errors[k] : undefined);
+    // Tax details stay folded away unless something there needs fixing.
+    const taxProblem = !!vendorId && !booked && (!GSTIN.test(vendorGstin) || !GSTIN.test(societyGstin) || (touched && !!errors.bookingDate));
 
     const impact = useMemo(() => {
         const rows: ImpactRow[] = [];
@@ -266,7 +346,8 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
         return {
             tax_invoice_id: saved?.tax_invoice_id,
             post: postNow,
-            po_id: poId,
+            po_id: poId === DIRECT ? null : poId,
+            vendor_id: vendorId,
             grn_id: grnId || null,
             vendor_gstin: vendorGstin,
             society_gstin: societyGstin,
@@ -293,11 +374,40 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
             await postInvoiceToAccounts(activePremiseId, invoice);
             setSaved({ ...invoice, accounts_synced_at: new Date().toISOString() });
             toast.success(`${invoice.invoice_number} posted to Accounts & Financials`);
+            return true;
         } catch (err: any) {
             setSyncError(err?.message || 'The accounts service is unavailable');
+            return false;
         } finally {
             setBusy('');
         }
+    }
+
+    async function syncPayment(pending: VoucherPayment[], voucher: string) {
+        if (!activePremiseId) return;
+        const failed = await postPaymentsToAccounts(activePremiseId, pending);
+        setPaidResult({ voucher, pending: failed.map((f) => f.payment), error: failed[0]?.message || '' });
+    }
+
+    async function recordPaid(invoice: Invoice, invoiceInAccounts: boolean) {
+        const res = await post<{ voucher_number: string; payments: any[] }>('/procurement/ap/payments/record', {
+            vendor_id: invoice.vendor_id,
+            payment_date: paidDate,
+            payment_method: paidMode,
+            bank_account_id: paidAccount,
+            bank_account_name: fundingAccounts.find((a) => a.account_id === paidAccount)?.account_name || null,
+            reference_number: paidRef.trim() || null,
+            description: 'Paid outside procurement',
+            allocations: [{ tax_invoice_id: invoice.tax_invoice_id, amount: (invoice.net_payable_minor / 100).toFixed(2) }]
+        });
+        const pending: VoucherPayment[] = res.payments.map((p) => ({
+            payment_id: p.payment_id, vendor_id: p.vendor_id, invoice_number: p.invoice_number, amount_minor: p.amount_minor,
+            paid_at: p.paid_at, reference_number: p.reference_number, payment_number: p.payment_number, bank_account_id: p.bank_account_id
+        }));
+        toast.success(`Payment ${res.voucher_number} recorded`);
+        // Accounts can only settle an invoice it already has.
+        if (invoiceInAccounts) await syncPayment(pending, res.voucher_number);
+        else setPaidResult({ voucher: res.voucher_number, pending, error: 'post the invoice to accounts first' });
     }
 
     async function save(postNow: boolean) {
@@ -306,8 +416,8 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
             toast.error(context?.blocked_reason || (tdsState !== 'ready' ? 'Wait for the vendor TDS profile to load' : 'Fix the highlighted fields'));
             return;
         }
-        if (!postNow && (!poId || !invoiceNumber.trim())) {
-            toast.error('Choose a purchase order and enter the invoice number to save a draft');
+        if (!postNow && (!vendorId || !poId || !invoiceNumber.trim())) {
+            toast.error('Choose the vendor and order (or "No purchase order"), and enter the invoice number to save a draft');
             return;
         }
         setBusy(postNow ? 'post' : 'draft');
@@ -323,7 +433,14 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                 return;
             }
             toast.success(`${invoice.invoice_number} booked in procurement (${invoice.journal_entry_number || invoice.ap_number})`);
-            await syncToAccounts(invoice);
+            const inAccounts = await syncToAccounts(invoice);
+            if (alreadyPaid) {
+                try {
+                    await recordPaid(invoice, !!inAccounts);
+                } catch (err: any) {
+                    toast.error(`Invoice booked, but the payment was not recorded: ${err.message}. Use Record Vendor Payment.`);
+                }
+            }
         } catch (err: any) {
             toast.error(err.message);
         } finally {
@@ -369,15 +486,29 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                         <Link className="btn-ghost" href={`/vendor-payments/new?vendor_id=${saved?.vendor_id}`}>Record payment</Link>
                         <Link className="btn-ghost" href="/vendor-invoices/new">Book another</Link>
                     </span>
+                    {paidResult && (
+                        <span className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-current/20 pt-3">
+                            <span>
+                                {paidResult.pending.length
+                                    ? `Payment ${paidResult.voucher} recorded in procurement, not yet in Accounts & Financials (${paidResult.error}).`
+                                    : `Payment ${paidResult.voucher} recorded and posted to Accounts & Financials.`}
+                            </span>
+                            {paidResult.pending.length > 0 && saved?.accounts_synced_at && (
+                                <button type="button" className="btn-ghost" disabled={!!busy} onClick={() => syncPayment(paidResult.pending, paidResult.voucher)}>
+                                    <RefreshCw className="h-4 w-4" /> Retry payment posting
+                                </button>
+                            )}
+                        </span>
+                    )}
                 </div>
             )}
 
             <div className="grid gap-5 xl:grid-cols-[1fr_340px]">
                 <div className="space-y-5">
                     <Card>
-                        <Section n={1} title="Vendor and Purchase Reference" />
-                        <div className="grid gap-4 md:grid-cols-[1fr_minmax(0,320px)]">
-                            <Field label="Registered vendor" required error={show('vendor')}>
+                        <Section n={1} title="Who is this bill from?" />
+                        <div className="grid gap-4 md:grid-cols-3">
+                            <Field label="Vendor" required error={show('vendor')}>
                                 <Select
                                     value={vendorId}
                                     disabled={locked || !!saved}
@@ -392,25 +523,7 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                                     options={vendors}
                                 />
                             </Field>
-                            <div className="flex items-center gap-3 rounded-xl bg-brand-50/60 px-4 py-3 text-[12px] text-slate-600">
-                                <Building2 className="h-5 w-5 shrink-0 text-brand-600" />
-                                <div>
-                                    <p>GSTIN: {vendorGstin || '-'} · PAN: {vendorPan || '-'}</p>
-                                    <p>
-                                        TDS:{' '}
-                                        {tdsState === 'loading' ? 'checking...' : tdsState === 'error' ? 'unavailable' : tds ? `${tds.section} @ ${tds.rate}%` : vendorId ? 'Not applicable' : '-'}
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                            <Field label="Vendor GSTIN" required error={show('vendorGstin')}>
-                                <Input value={vendorGstin} maxLength={15} readOnly={locked} className="font-mono" onChange={(e) => setVendorGstin(e.target.value.toUpperCase().replace(/\s/g, ''))} />
-                            </Field>
-                            <Field label="Society GSTIN" required error={show('societyGstin')}>
-                                <Input value={societyGstin} maxLength={15} readOnly={locked} className="font-mono" onChange={(e) => setSocietyGstin(e.target.value.toUpperCase().replace(/\s/g, ''))} />
-                            </Field>
-                            <Field label="Purchase order" required error={show('po')}>
+                            <Field label="Purchase order" required error={show('po')} hint={vendorId && !pos.length ? 'No issued orders for this vendor' : undefined}>
                                 <Select
                                     value={poId}
                                     disabled={locked || !!saved || !vendorId}
@@ -418,16 +531,19 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                                         setPoId(e.target.value);
                                         setGrnId('');
                                     }}
-                                    placeholder={vendorId ? 'Select PO' : 'Choose vendor first'}
-                                    options={pos.map((p) => ({ value: p.po_id, label: p.po_number }))}
+                                    placeholder={vendorId ? 'Select order' : 'Choose vendor first'}
+                                    options={[
+                                        { value: DIRECT, label: 'No purchase order (direct bill)' },
+                                        ...pos.map((p) => ({ value: p.po_id, label: `${p.po_number} · ${formatMoney(p.grand_total_minor, p.currency)}` }))
+                                    ]}
                                 />
                             </Field>
-                            <Field label="GRN / Service entry">
+                            <Field label="Goods / service receipt" hint="Optional">
                                 <Select
                                     value={grnId}
                                     disabled={locked || !context}
                                     onChange={(e) => setGrnId(e.target.value)}
-                                    placeholder="None"
+                                    placeholder={context && !context.goods_receipts.length ? 'No receipts posted' : 'None'}
                                     options={(context?.goods_receipts ?? []).map((g) => ({ value: g.grn_id, label: g.grn_number }))}
                                 />
                             </Field>
@@ -438,50 +554,140 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                                     `Order value ${formatMoney(context.purchase_order.grand_total_minor, currency)} · already billed ${formatMoney(context.billed_minor, currency)} · left to bill ${formatMoney(context.billable_minor, currency)}`}
                             </p>
                         )}
+
+                        {vendorId && (
+                            <div className="mt-4 rounded-xl bg-brand-50/60 px-4 py-3 text-[12px] text-slate-600">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="flex items-center gap-2">
+                                        <Building2 className="h-4 w-4 shrink-0 text-brand-600" />
+                                        {taxProblem ? (
+                                            <span className="text-rose-600">Tax details need attention before posting.</span>
+                                        ) : (
+                                            <span>
+                                                {figures.intra ? 'Same state - CGST + SGST' : 'Different state - IGST'} · TDS{' '}
+                                                {tdsState === 'loading' ? 'checking...' : tdsState === 'error' ? 'unavailable' : tds ? `${tds.section} @ ${tds.rate}%` : 'not applicable'}
+                                            </span>
+                                        )}
+                                    </span>
+                                    {!locked && (
+                                        <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => setShowTax((s) => !s)}>
+                                            {showTax || taxProblem ? 'Hide tax details' : 'Edit tax details'}
+                                        </button>
+                                    )}
+                                </div>
+                                {(showTax || taxProblem) && (
+                                    <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                                        <Field label="Vendor GSTIN" required error={show('vendorGstin') || (vendorGstin && !GSTIN.test(vendorGstin) ? 'Should look like 06AABCS1234F1Z5' : undefined)}>
+                                            <Input value={vendorGstin} maxLength={15} readOnly={locked} className="font-mono" onChange={(e) => setVendorGstin(e.target.value.toUpperCase().replace(/\s/g, ''))} />
+                                        </Field>
+                                        <Field label="Society GSTIN" required error={show('societyGstin') || (societyGstin && !GSTIN.test(societyGstin) ? 'Should look like 06AAACT9876E1Z2' : undefined)} hint="Remembered for next time">
+                                            <Input value={societyGstin} maxLength={15} readOnly={locked} className="font-mono" onChange={(e) => setSocietyGstin(e.target.value.toUpperCase().replace(/\s/g, ''))} />
+                                        </Field>
+                                        <Field label="Invoice type">
+                                            <Select value={invoiceType} disabled={locked} onChange={(e) => setInvoiceType(e.target.value)} options={INVOICE_TYPES} />
+                                        </Field>
+                                        <Field label="Booking date" error={show('bookingDate')} hint={GSTIN.test(societyGstin) ? `Supply: ${STATES[societyGstin.slice(0, 2)] || 'State ' + societyGstin.slice(0, 2)}` : undefined}>
+                                            <Input type="date" value={bookingDate} readOnly={locked} onChange={(e) => setBookingDate(e.target.value)} />
+                                        </Field>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </Card>
 
                     <Card>
-                        <Section n={2} title="Invoice Details" />
+                        <Section n={2} title="Invoice details" />
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                            <Field label="Vendor invoice no." required error={show('invoiceNumber')}>
-                                <Input value={invoiceNumber} readOnly={locked} onChange={(e) => setInvoiceNumber(e.target.value)} placeholder="SEC-2026-09-102" />
+                            <Field label="Vendor's invoice number" required error={show('invoiceNumber')}>
+                                <Input value={invoiceNumber} readOnly={locked} onChange={(e) => setInvoiceNumber(e.target.value)} placeholder="As printed on the bill" />
                             </Field>
                             <Field label="Invoice date" required error={show('invoiceDate')}>
                                 <Input type="date" value={invoiceDate} readOnly={locked} max={toISODate(new Date())} onChange={(e) => setInvoiceDate(e.target.value)} />
                             </Field>
-                            <Field label="Booking date" required error={show('bookingDate')}>
-                                <Input type="date" value={bookingDate} readOnly={locked} onChange={(e) => setBookingDate(e.target.value)} />
+                            <Field label="Payment terms">
+                                <Select value={terms} disabled={locked} onChange={(e) => setTerms(e.target.value)} options={TERMS} />
                             </Field>
                             <Field label="Due date" error={show('dueDate')}>
-                                <Input type="date" value={dueDate} readOnly={locked} onChange={(e) => setDueDate(e.target.value)} />
+                                <Input type="date" value={dueDate} readOnly={locked || terms !== 'custom'} className={terms !== 'custom' ? 'bg-slate-50' : undefined} onChange={(e) => setDueDate(e.target.value)} />
                             </Field>
-                            <Field label="Invoice type" required>
-                                <Select value={invoiceType} disabled={locked} onChange={(e) => setInvoiceType(e.target.value)} options={INVOICE_TYPES} />
-                            </Field>
-                            <Field label="Place of supply">
-                                <Input readOnly className="bg-slate-50" value={GSTIN.test(societyGstin) ? `${STATES[societyGstin.slice(0, 2)] || 'State'} (${societyGstin.slice(0, 2)})` : ''} placeholder="From society GSTIN" />
-                            </Field>
-                            <Field label="Invoice description" className="sm:col-span-2">
-                                <Input value={description} readOnly={locked} maxLength={300} onChange={(e) => setDescription(e.target.value)} placeholder="Annual AMC - Security Systems" />
+                            <Field label="What is this bill for?" className="sm:col-span-2 lg:col-span-4" hint="Optional">
+                                <Input value={description} readOnly={locked} maxLength={300} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Annual AMC - Security Systems" />
                             </Field>
                         </div>
+                        {!booked && can('PAYMENT_MARK_PAID') && (
+                            <div className="mt-4 rounded-xl border border-line p-4">
+                                <label className="flex cursor-pointer items-center gap-2 text-[13px] font-medium text-ink">
+                                    <input type="checkbox" checked={alreadyPaid} disabled={locked} onChange={(e) => setAlreadyPaid(e.target.checked)} />
+                                    This bill is already paid (payment made outside procurement)
+                                </label>
+                                {alreadyPaid && (
+                                    <>
+                                        <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                                            <Field label="Paid on" required error={show('paidDate')}>
+                                                <Input type="date" value={paidDate} max={toISODate(new Date())} readOnly={locked} onChange={(e) => setPaidDate(e.target.value)} />
+                                            </Field>
+                                            <Field label="Paid by" required>
+                                                <Select value={paidMode} disabled={locked} onChange={(e) => setPaidMode(e.target.value)} options={PAY_MODES} />
+                                            </Field>
+                                            <Field label="Paid from account" required error={show('paidAccount')}>
+                                                <Select
+                                                    value={paidAccount}
+                                                    disabled={locked}
+                                                    onChange={(e) => setPaidAccount(e.target.value)}
+                                                    placeholder={coa.loading ? 'Loading...' : 'Select account'}
+                                                    options={fundingAccounts.map((a) => ({ value: a.account_id, label: `${a.account_name} (${a.account_id})` }))}
+                                                />
+                                            </Field>
+                                            <Field label="UTR / cheque / UPI ref." required={paidMode !== 'cash'} error={show('paidRef')}>
+                                                <Input value={paidRef} readOnly={locked} maxLength={80} onChange={(e) => setPaidRef(e.target.value)} />
+                                            </Field>
+                                        </div>
+                                        <p className="mt-2 text-[12px] text-muted">
+                                            The net payable of {formatMoney(figures.net, currency)} is recorded as paid right after the invoice is booked, so the bill does not show as outstanding.
+                                        </p>
+                                    </>
+                                )}
+                            </div>
+                        )}
                     </Card>
 
                     <Card>
-                        <Section n={3} title="Invoice Line Items" />
-                        <div className="mb-4 grid gap-4 sm:grid-cols-2">
-                            <Field label="HSN / SAC" required error={show('hsn')} hint="Applies to the whole invoice">
-                                <Input value={hsn} readOnly={locked} inputMode="numeric" maxLength={8} onChange={(e) => setHsn(e.target.value.replace(/\D/g, ''))} placeholder="998713" />
+                        <Section n={3} title="What was billed?" />
+                        <div className="mb-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                            <Field label="Type of goods / service (HSN / SAC)" required error={show('hsn')}>
+                                <Select
+                                    value={hsnChoice}
+                                    disabled={locked}
+                                    onChange={(e) => {
+                                        setHsnChoice(e.target.value);
+                                        if (e.target.value !== 'other') setHsn(e.target.value);
+                                    }}
+                                    placeholder="Select"
+                                    options={[...COMMON_HSN.map((c) => ({ value: c.code, label: `${c.label} (${c.code})` })), { value: 'other', label: 'Other - enter code' }]}
+                                />
+                                {hsnChoice === 'other' && (
+                                    <Input className="mt-2" value={hsn} readOnly={locked} inputMode="numeric" maxLength={8} onChange={(e) => setHsn(e.target.value.replace(/\D/g, ''))} placeholder="4 to 8 digit code" />
+                                )}
                             </Field>
-                            <Field label="Expense account" required error={show('expense') || coa.error || undefined} hint="Accounts books one expense account per invoice">
+                            <Field label="Expense category" required error={show('expense') || coa.error || undefined}>
                                 <Select
                                     value={expenseAccountId}
                                     disabled={locked}
                                     onChange={(e) => setExpenseAccountId(e.target.value)}
-                                    placeholder={coa.loading ? 'Loading accounts...' : 'Select account'}
-                                    options={expenseAccounts.map((a) => ({ value: a.account_id, label: `${a.account_id} - ${a.account_name}` }))}
+                                    placeholder={coa.loading ? 'Loading...' : 'Select category'}
+                                    options={expenseAccounts.map((a) => ({ value: a.account_id, label: `${a.account_name} (${a.account_id})` }))}
                                 />
                             </Field>
+                            {!locked && poItems.length > 0 && (
+                                <Field label="Fill from purchase order" hint="Adds the order item as a line">
+                                    <Select
+                                        value=""
+                                        onChange={(e) => addPoItem(e.target.value)}
+                                        placeholder="Select item"
+                                        options={[{ value: 'all', label: 'All order items' }, ...poItems.map((it, i) => ({ value: String(i), label: `${it.name} · ${it.quantity} × ${formatMoney(it.unit_price_minor, currency)}` }))]}
+                                    />
+                                </Field>
+                            )}
                         </div>
                         <div className="overflow-x-auto">
                             <table className="w-full min-w-[720px] text-left text-[13px]">

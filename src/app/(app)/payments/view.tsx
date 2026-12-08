@@ -75,9 +75,13 @@ export default function PaymentsPage({ searchParams }: { searchParams?: { status
             render: (p) => (
                 <div className="min-w-0">
                     <p className="truncate font-medium text-ink">{p.payment_number}</p>
-                    <Link href={`/purchase-orders/${p.po_id}`} className="truncate text-[12px] text-brand-600 hover:underline">
-                        {p.po_number}
-                    </Link>
+                    {p.po_id ? (
+                        <Link href={`/purchase-orders/${p.po_id}`} className="truncate text-[12px] text-brand-600 hover:underline">
+                            {p.po_number}
+                        </Link>
+                    ) : (
+                        <span className="text-[12px] text-muted">Direct bill {p.invoice_number || ''}</span>
+                    )}
                     {p.proforma_number && <span className="ml-1.5 text-[12px] text-muted">· {p.proforma_number}</span>}
                 </div>
             )

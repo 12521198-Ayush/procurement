@@ -99,9 +99,13 @@ export default function TaxInvoicesPage({ searchParams }: { searchParams?: { sta
                     ) : (
                         <p className="truncate font-medium text-ink">{t.invoice_number || 'Awaiting vendor'}</p>
                     )}
-                    <Link href={`/purchase-orders/${t.po_id}`} className="truncate text-[12px] text-brand-600 hover:underline">
-                        {t.po_number}
-                    </Link>
+                    {t.po_id ? (
+                        <Link href={`/purchase-orders/${t.po_id}`} className="truncate text-[12px] text-brand-600 hover:underline">
+                            {t.po_number}
+                        </Link>
+                    ) : (
+                        <span className="text-[12px] text-muted">Direct bill</span>
+                    )}
                 </div>
             )
         },
