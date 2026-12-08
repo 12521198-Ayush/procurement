@@ -437,10 +437,12 @@ export async function getVendorTdsTerms(premiseId: string, vendorId: string): Pr
     if (res.status === 404) return null;
     if (!res.ok) throw await readError(res);
     const body = await res.json();
-    const profile = body?.profile ?? body?.data ?? body;
+    const profile = body?.tds_profile ?? body?.profile ?? body?.data ?? body;
     const rate = Number(profile?.tds_rate);
-    if (!profile?.tds_applicable || profile?.is_active === false || !profile?.tds_section || !(rate > 0)) return null;
-    return { section: String(profile.tds_section), rate };
+    // The read API names it section_code; the write API takes tds_section.
+    const section = profile?.section_code ?? profile?.tds_section;
+    if (!profile?.tds_applicable || profile?.is_active === false || !section || !(rate > 0)) return null;
+    return { section: String(section), rate };
 }
 
 // This ledger reports whole rupees (with paise as decimals), unlike procurement's integer paise.
