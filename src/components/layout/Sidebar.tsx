@@ -13,8 +13,10 @@ import {
     Building2,
     ChevronDown,
     FileCheck2,
+    FilePlus2,
     FileSpreadsheet,
     FileText,
+    HandCoins,
     Headset,
     Landmark,
     LayoutDashboard,
@@ -64,6 +66,8 @@ export const NAV_GROUPS: NavGroup[] = [
     {
         id: 'finance', label: 'Finance & Payments', icon: Wallet, items: [
             { href: '/payments', label: 'Invoices & Payments', icon: Receipt },
+            { href: '/vendor-invoices/new', label: 'Book Vendor Invoice', icon: FilePlus2 },
+            { href: '/vendor-payments/new', label: 'Record Vendor Payment', icon: HandCoins },
             { href: '/tax-invoices', label: 'Tax Invoices', icon: FileSpreadsheet },
             { href: '/vendor-ledger', label: 'Vendor Ledger', icon: BookOpenText },
             { href: '/accounts', label: 'Accounts & Financials', icon: Landmark }

@@ -143,6 +143,7 @@ export default function PaymentsPage({ searchParams }: { searchParams?: { status
             <PageHeader
                 title="Invoices & Payments"
                 subtitle="Partial payments are supported; the total can never exceed the purchase order."
+                action={can('PAYMENT_MARK_PAID') ? <Link href="/vendor-payments/new" className="btn-primary">Record vendor payment</Link> : undefined}
             />
 
             <div className="mb-4">

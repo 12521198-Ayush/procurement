@@ -1,5 +1,68 @@
 import { post } from './api';
-import { recordApPayment, toISODate } from './accounting';
+import { recordApPayment, recordVendorInvoice, toISODate } from './accounting';
+
+export type BookedInvoice = {
+    tax_invoice_id: string;
+    vendor_id: string;
+    vendor_name: string;
+    vendor_gstin: string;
+    society_gstin: string;
+    invoice_number: string;
+    invoice_date: string;
+    hsn_sac_code: string;
+    subtotal_minor: number;
+    expense_account_id: string;
+};
+
+/** Books the invoice in Accounts & Financials, then records that it was accepted. */
+export async function postInvoiceToAccounts(premiseId: string, invoice: BookedInvoice) {
+    await recordVendorInvoice(premiseId, {
+        vendor_id: invoice.vendor_id,
+        vendor_name: invoice.vendor_name,
+        vendor_gstin: invoice.vendor_gstin,
+        premise_gst: invoice.society_gstin,
+        invoice_number: invoice.invoice_number,
+        invoice_date: toISODate(new Date(invoice.invoice_date)),
+        hsn_sac_code: invoice.hsn_sac_code,
+        base_amount: invoice.subtotal_minor / 100,
+        expense_account_id: invoice.expense_account_id
+    });
+    await post('/procurement/ap/accounts-synced', { tax_invoice_id: invoice.tax_invoice_id });
+}
+
+export type VoucherPayment = {
+    payment_id: string;
+    vendor_id: string;
+    invoice_number: string;
+    amount_minor: number;
+    paid_at: string;
+    reference_number?: string | null;
+    payment_number: string;
+    bank_account_id?: string | null;
+};
+
+/** Settles each invoice in accounts payable; returns the payments that could not be posted. */
+export async function postPaymentsToAccounts(premiseId: string, payments: VoucherPayment[]) {
+    const posted: string[] = [];
+    const failed: { payment: VoucherPayment; message: string }[] = [];
+    for (const p of payments) {
+        try {
+            await recordApPayment(premiseId, {
+                vendor_id: p.vendor_id,
+                invoice_number: p.invoice_number,
+                amount: p.amount_minor / 100,
+                payment_date: toISODate(new Date(p.paid_at)),
+                payment_reference: p.reference_number || p.payment_number,
+                ...(p.bank_account_id ? { bank_account_id: p.bank_account_id } : {})
+            });
+            posted.push(p.payment_id);
+        } catch (err: any) {
+            failed.push({ payment: p, message: err?.message || 'accounts service unavailable' });
+        }
+    }
+    if (posted.length) await post('/procurement/ap/accounts-synced', { payment_ids: posted });
+    return failed;
+}
 
 type Toast = { info: (m: string) => void; error: (m: string) => void };
 

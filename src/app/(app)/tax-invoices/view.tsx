@@ -18,6 +18,7 @@ import { formatDate, formatMoney } from '@/lib/format';
 
 type TaxInvoice = {
     tax_invoice_id: string;
+    source?: string;
     po_id: string;
     po_number: string;
     vendor_name: string;
@@ -91,7 +92,13 @@ export default function TaxInvoicesPage({ searchParams }: { searchParams?: { sta
             header: 'Invoice',
             render: (t) => (
                 <div className="min-w-0">
-                    <p className="truncate font-medium text-ink">{t.invoice_number || 'Awaiting vendor'}</p>
+                    {t.source === 'booked' ? (
+                        <Link href={`/vendor-invoices/new?id=${t.tax_invoice_id}`} className="block truncate font-medium text-ink hover:underline">
+                            {t.invoice_number}
+                        </Link>
+                    ) : (
+                        <p className="truncate font-medium text-ink">{t.invoice_number || 'Awaiting vendor'}</p>
+                    )}
                     <Link href={`/purchase-orders/${t.po_id}`} className="truncate text-[12px] text-brand-600 hover:underline">
                         {t.po_number}
                     </Link>
@@ -167,6 +174,7 @@ export default function TaxInvoicesPage({ searchParams }: { searchParams?: { sta
             <PageHeader
                 title="Tax Invoices"
                 subtitle="Commercial / tax invoices submitted by vendors from their portal, or requested once a PO is paid."
+                action={canAct ? <Link href="/vendor-invoices/new" className="btn-primary">Book vendor invoice</Link> : undefined}
             />
 
             <div className="mb-4">

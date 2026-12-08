@@ -269,6 +269,7 @@ export type ChartOfAccounts = {
         account_id: string;
         account_name: string;
         account_type: AccountType;
+        account_subtype?: string;
         financial_statement: string;
     }[];
 };
@@ -404,10 +405,27 @@ export type ApPaymentInput = {
     amount: number;
     payment_date: string;
     payment_reference: string;
+    bank_account_id?: string;
 };
 
 export async function recordApPayment(premiseId: string, input: ApPaymentInput) {
     return postAccounts('ap-payment', { premise_id: premiseId, bank_account_id: AP_BANK_ACCOUNT_ID, ...input });
+}
+
+export type TdsTerms = { section: string; rate: number } | null;
+
+/** The TDS the accounts service will deduct at booking; null when the vendor has no active profile. */
+export async function getVendorTdsTerms(premiseId: string, vendorId: string): Promise<TdsTerms> {
+    const res = await fetch(`${BASE_URL}/vendor-tds-profile?${new URLSearchParams({ premise_id: premiseId, vendor_id: vendorId })}`, {
+        headers: { Accept: 'application/json' }
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw await readError(res);
+    const body = await res.json();
+    const profile = body?.profile ?? body?.data ?? body;
+    const rate = Number(profile?.tds_rate);
+    if (!profile?.tds_applicable || profile?.is_active === false || !profile?.tds_section || !(rate > 0)) return null;
+    return { section: String(profile.tds_section), rate };
 }
 
 // This ledger reports whole rupees (with paise as decimals), unlike procurement's integer paise.
