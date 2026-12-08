@@ -7,7 +7,7 @@ import { useToast } from '@/components/ui/Toast';
 import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useOptions } from '@/lib/hooks';
-import { TDS_SECTIONS, presetPeriod, saveVendorTdsProfile } from '@/lib/accounting';
+import { TDS_SECTIONS, getVendorTdsTerms, presetPeriod, saveVendorTdsProfile } from '@/lib/accounting';
 import { maskAccount, useVendorBankAccounts } from '@/lib/vendor-banks';
 
 const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -54,12 +54,38 @@ export default function VendorFormModal({
     const categories = useOptions('/procurement/categories/list', 'category_id');
     const [busy, setBusy] = useState(false);
     const [tds, setTds] = useState(DEFAULT_TDS);
+    const [tdsState, setTdsState] = useState<'loading' | 'found' | 'none' | 'error'>('none');
+    const [tdsDirty, setTdsDirty] = useState(false);
     const [bank, setBank] = useState(NO_BANK);
     const banks = useVendorBankAccounts({ enabled: open });
+
+    function changeTds(next: typeof DEFAULT_TDS) {
+        setTds(next);
+        setTdsDirty(true);
+    }
 
     useEffect(() => {
         if (!open) return;
         setTds(DEFAULT_TDS);
+        setTdsDirty(false);
+        setTdsState('none');
+        if (!vendor || !activePremiseId) return;
+        let cancelled = false;
+        setTdsState('loading');
+        getVendorTdsTerms(activePremiseId, vendor.vendor_id)
+            .then((terms) => {
+                if (cancelled) return;
+                setTds(terms ? { applicable: true, section: terms.section, rate: String(terms.rate) } : { ...DEFAULT_TDS, applicable: false });
+                setTdsState(terms ? 'found' : 'none');
+            })
+            .catch(() => !cancelled && setTdsState('error'));
+        return () => {
+            cancelled = true;
+        };
+    }, [open, vendor, activePremiseId]);
+
+    useEffect(() => {
+        if (!open) return;
         setBank(
             vendor
                 ? { id: '', name: vendor.bank_name ?? '', number: vendor.bank_account_number ?? '', ifsc: vendor.bank_ifsc ?? '' }
@@ -74,8 +100,9 @@ export default function VendorFormModal({
 
     async function createTdsProfile(created: any, vendorName: string, pan: string) {
         const vendorId = created?.vendor_id ?? created?.vendor?.vendor_id;
+        const action = vendor ? 'Vendor updated' : 'Vendor added';
         if (!vendorId || !activePremiseId) {
-            toast.error('Vendor added, but its TDS profile was not saved: no vendor ID came back.');
+            toast.error(`${action}, but its TDS profile was not saved: no vendor ID came back.`);
             return;
         }
         try {
@@ -90,13 +117,14 @@ export default function VendorFormModal({
             });
             toast.info('TDS profile saved in accounts');
         } catch (err: any) {
-            toast.error(`Vendor added, but its TDS profile was not saved: ${err.message}`);
+            toast.error(`${action}, but its TDS profile was not saved: ${err.message}`);
         }
     }
 
     async function save(form: FormData) {
         const pan = String(form.get('pan_number') || '').trim().toUpperCase();
-        if (!vendor && tds.applicable && !PAN.test(pan)) {
+        const saveTds = !vendor || tdsDirty;
+        if (saveTds && tds.applicable && !PAN.test(pan)) {
             toast.error('Enter a valid PAN (e.g. ABCDE1234F) - it is needed for TDS.');
             return;
         }
@@ -123,6 +151,7 @@ export default function VendorFormModal({
             if (vendor) {
                 await post('/procurement/vendors/update', { ...payload, vendor_id: vendor.vendor_id });
                 toast.success('Vendor updated');
+                if (saveTds) await createTdsProfile(vendor, String(payload.company_name || ''), pan);
             } else {
                 const created = await post<any>('/procurement/vendors/create', payload);
                 toast.success('Vendor added');
@@ -191,7 +220,7 @@ export default function VendorFormModal({
                 <Field label="GST number">
                     <Input name="gst_number" defaultValue={vendor?.gst_number ?? ''} />
                 </Field>
-                <Field label="PAN" required={!vendor && tds.applicable}>
+                <Field label="PAN" required={tds.applicable && (!vendor || tdsDirty)}>
                     <Input
                         name="pan_number"
                         maxLength={10}
@@ -246,44 +275,54 @@ export default function VendorFormModal({
                         onChange={(e) => setBank({ ...bank, ifsc: e.target.value.toUpperCase() })}
                     />
                 </Field>
-                {!vendor && (
-                    <div className="rounded-lg border border-line p-3 sm:col-span-2">
-                        <label className="flex items-center gap-2.5 text-[13px] font-medium text-ink">
-                            <input
-                                type="checkbox"
-                                checked={tds.applicable}
-                                onChange={(e) => setTds({ ...tds, applicable: e.target.checked })}
-                                className="h-4 w-4 rounded border-line text-brand-600"
-                            />
-                            Deduct TDS on this vendor&apos;s bills
-                        </label>
-                        {tds.applicable && (
-                            <div className="mt-3 grid gap-4 sm:grid-cols-2">
-                                <Field label="TDS section" required>
-                                    <Select
-                                        value={tds.section}
-                                        onChange={(e) => {
-                                            const s = TDS_SECTIONS.find((x) => x.value === e.target.value);
-                                            setTds({ ...tds, section: e.target.value, rate: s ? String(s.rate) : tds.rate });
-                                        }}
-                                        options={TDS_SECTIONS}
-                                    />
-                                </Field>
-                                <Field label="TDS rate (%)" required hint="Deducted on the taxable amount when a bill is booked.">
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        max="30"
-                                        step="0.01"
-                                        required
-                                        value={tds.rate}
-                                        onChange={(e) => setTds({ ...tds, rate: e.target.value })}
-                                    />
-                                </Field>
-                            </div>
-                        )}
-                    </div>
-                )}
+                <div className="rounded-lg border border-line p-3 sm:col-span-2">
+                    {vendor && (
+                        <p className="mb-2 text-[12px] text-muted">
+                            {tdsState === 'loading'
+                                ? 'Checking the TDS profile in accounts...'
+                                : tdsState === 'found'
+                                  ? 'TDS profile found in accounts. Changes apply to bills booked from now on.'
+                                  : tdsState === 'error'
+                                    ? 'Could not read the TDS profile. Saving a change here creates or replaces it.'
+                                    : 'No TDS profile yet. Tick below to create one.'}
+                        </p>
+                    )}
+                    <label className="flex items-center gap-2.5 text-[13px] font-medium text-ink">
+                        <input
+                            type="checkbox"
+                            checked={tds.applicable}
+                            disabled={tdsState === 'loading'}
+                            onChange={(e) => changeTds({ ...tds, applicable: e.target.checked })}
+                            className="h-4 w-4 rounded border-line text-brand-600"
+                        />
+                        Deduct TDS on this vendor&apos;s bills
+                    </label>
+                    {tds.applicable && (
+                        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                            <Field label="TDS section" required>
+                                <Select
+                                    value={tds.section}
+                                    onChange={(e) => {
+                                        const s = TDS_SECTIONS.find((x) => x.value === e.target.value);
+                                        changeTds({ ...tds, section: e.target.value, rate: s ? String(s.rate) : tds.rate });
+                                    }}
+                                    options={TDS_SECTIONS}
+                                />
+                            </Field>
+                            <Field label="TDS rate (%)" required hint="Deducted on the taxable amount when a bill is booked.">
+                                <Input
+                                    type="number"
+                                    min="0"
+                                    max="30"
+                                    step="0.01"
+                                    required
+                                    value={tds.rate}
+                                    onChange={(e) => changeTds({ ...tds, rate: e.target.value })}
+                                />
+                            </Field>
+                        </div>
+                    )}
+                </div>
                 <Field label="Categories" className="sm:col-span-2">
                     <div className="flex flex-wrap gap-2 rounded-lg border border-line p-3">
                         {categories.length ? (
