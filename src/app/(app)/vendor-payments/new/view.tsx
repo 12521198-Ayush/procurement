@@ -82,7 +82,12 @@ export default function RecordVendorPayment({ searchParams }: { searchParams: Qu
         setLoading(true);
         setSelected({});
         post<{ array: OpenInvoice[] }>('/procurement/ap/invoices/outstanding', { vendor_id: vendorId })
-            .then((r) => !cancelled && setInvoices(r.array))
+            .then((r) => {
+                if (cancelled) return;
+                setInvoices(r.array);
+                const linked = r.array.find((i) => i.tax_invoice_id === searchParams.invoice_id);
+                if (linked) setSelected({ [linked.tax_invoice_id]: (linked.outstanding_minor / 100).toFixed(2) });
+            })
             .catch((err) => !cancelled && toast.error(err.message))
             .finally(() => !cancelled && setLoading(false));
         post<any>('/procurement/vendors/detail', { vendor_id: vendorId })

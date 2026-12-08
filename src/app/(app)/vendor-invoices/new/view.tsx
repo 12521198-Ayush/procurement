@@ -15,8 +15,8 @@ import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useOptions } from '@/lib/hooks';
 import { formatMoney } from '@/lib/format';
-import { AP_BANK_ACCOUNT_ID, getVendorTdsTerms, toISODate, useReport, type ChartOfAccounts, type TdsTerms } from '@/lib/accounting';
-import { postInvoiceToAccounts, postPaymentsToAccounts, type BookedInvoice, type VoucherPayment } from '@/lib/accounts-sync';
+import { getVendorTdsTerms, toISODate, useReport, type ChartOfAccounts, type TdsTerms } from '@/lib/accounting';
+import { postInvoiceToAccounts, type BookedInvoice } from '@/lib/accounts-sync';
 import type { QueryParams } from '@/lib/search-params';
 
 const GSTIN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
@@ -39,12 +39,6 @@ const INVOICE_TYPES = [
 type Line = { description: string; quantity: string; rate: string };
 // Sentinel PO choice for bills that never went through a purchase order.
 const DIRECT = 'direct';
-const PAY_MODES = [
-    { value: 'bank_transfer', label: 'Bank transfer (NEFT/RTGS)' },
-    { value: 'upi', label: 'UPI' },
-    { value: 'cheque', label: 'Cheque' },
-    { value: 'cash', label: 'Cash' }
-];
 const TERMS = [
     { value: '0', label: 'Due immediately' },
     { value: '15', label: '15 days' },
@@ -135,20 +129,11 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
     const [showTax, setShowTax] = useState(false);
     const [hsnChoice, setHsnChoice] = useState('');
     const [poItems, setPoItems] = useState<{ name: string; quantity: number; unit_price_minor: number }[]>([]);
-    const [alreadyPaid, setAlreadyPaid] = useState(false);
-    const [paidDate, setPaidDate] = useState(toISODate(new Date()));
-    const [paidMode, setPaidMode] = useState('bank_transfer');
-    const [paidAccount, setPaidAccount] = useState(AP_BANK_ACCOUNT_ID);
-    const [paidRef, setPaidRef] = useState('');
-    const [paidResult, setPaidResult] = useState<{ voucher: string; pending: VoucherPayment[]; error: string } | null>(null);
 
     const vendors = useOptions('/procurement/vendors/list', 'vendor_id', 'company_name');
     const coa = useReport<ChartOfAccounts>('chart-of-accounts');
     const expenseAccounts = (coa.data?.accounts ?? []).filter((a) => a.account_type === 'Expense');
     const expenseAccount = expenseAccounts.find((a) => a.account_id === expenseAccountId);
-    const fundingAccounts = (coa.data?.accounts ?? []).filter(
-        (a) => a.account_type === 'Asset' && (/^(BANK|CASH)$/i.test(a.account_subtype || '') || /bank|cash/i.test(a.account_name))
-    );
     const booked = saved?.status === 'approved';
     const locked = booked || !!busy;
 
@@ -302,12 +287,6 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
         const e: Record<string, string> = {};
         if (!vendorId) e.vendor = 'Choose the vendor';
         if (!poId) e.po = 'Choose the purchase order, or "No purchase order"';
-        if (alreadyPaid && !booked) {
-            if (!paidDate) e.paidDate = 'Required';
-            else if (invoiceDate && paidDate < invoiceDate) e.paidDate = 'Paid before the invoice date? Use the invoice date';
-            if (!paidAccount) e.paidAccount = 'Choose the account';
-            if (paidMode !== 'cash' && !paidRef.trim()) e.paidRef = 'Enter the UTR / cheque / UPI reference';
-        }
         if (!GSTIN.test(vendorGstin)) e.vendorGstin = 'Enter a valid 15-character GSTIN';
         if (!GSTIN.test(societyGstin)) e.societyGstin = 'Enter a valid 15-character GSTIN';
         if (!invoiceNumber.trim()) e.invoiceNumber = 'Required';
@@ -383,33 +362,6 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
         }
     }
 
-    async function syncPayment(pending: VoucherPayment[], voucher: string) {
-        if (!activePremiseId) return;
-        const failed = await postPaymentsToAccounts(activePremiseId, pending);
-        setPaidResult({ voucher, pending: failed.map((f) => f.payment), error: failed[0]?.message || '' });
-    }
-
-    async function recordPaid(invoice: Invoice, invoiceInAccounts: boolean) {
-        const res = await post<{ voucher_number: string; payments: any[] }>('/procurement/ap/payments/record', {
-            vendor_id: invoice.vendor_id,
-            payment_date: paidDate,
-            payment_method: paidMode,
-            bank_account_id: paidAccount,
-            bank_account_name: fundingAccounts.find((a) => a.account_id === paidAccount)?.account_name || null,
-            reference_number: paidRef.trim() || null,
-            description: 'Paid outside procurement',
-            allocations: [{ tax_invoice_id: invoice.tax_invoice_id, amount: (invoice.net_payable_minor / 100).toFixed(2) }]
-        });
-        const pending: VoucherPayment[] = res.payments.map((p) => ({
-            payment_id: p.payment_id, vendor_id: p.vendor_id, invoice_number: p.invoice_number, amount_minor: p.amount_minor,
-            paid_at: p.paid_at, reference_number: p.reference_number, payment_number: p.payment_number, bank_account_id: p.bank_account_id
-        }));
-        toast.success(`Payment ${res.voucher_number} recorded`);
-        // Accounts can only settle an invoice it already has.
-        if (invoiceInAccounts) await syncPayment(pending, res.voucher_number);
-        else setPaidResult({ voucher: res.voucher_number, pending, error: 'post the invoice to accounts first' });
-    }
-
     async function save(postNow: boolean) {
         setTouched(true);
         if (postNow && (Object.keys(errors).length || tdsState !== 'ready' || context?.blocked_reason)) {
@@ -433,14 +385,7 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                 return;
             }
             toast.success(`${invoice.invoice_number} booked in procurement (${invoice.journal_entry_number || invoice.ap_number})`);
-            const inAccounts = await syncToAccounts(invoice);
-            if (alreadyPaid) {
-                try {
-                    await recordPaid(invoice, !!inAccounts);
-                } catch (err: any) {
-                    toast.error(`Invoice booked, but the payment was not recorded: ${err.message}. Use Record Vendor Payment.`);
-                }
-            }
+            await syncToAccounts(invoice);
         } catch (err: any) {
             toast.error(err.message);
         } finally {
@@ -483,23 +428,9 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                                 <RefreshCw className="h-4 w-4" /> Retry posting to accounts
                             </button>
                         )}
-                        <Link className="btn-ghost" href={`/vendor-payments/new?vendor_id=${saved?.vendor_id}`}>Record payment</Link>
+                        <Link className="btn-ghost" href={`/vendor-payments/new?vendor_id=${saved?.vendor_id}&invoice_id=${saved?.tax_invoice_id}`}>Record payment</Link>
                         <Link className="btn-ghost" href="/vendor-invoices/new">Book another</Link>
                     </span>
-                    {paidResult && (
-                        <span className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-current/20 pt-3">
-                            <span>
-                                {paidResult.pending.length
-                                    ? `Payment ${paidResult.voucher} recorded in procurement, not yet in Accounts & Financials (${paidResult.error}).`
-                                    : `Payment ${paidResult.voucher} recorded and posted to Accounts & Financials.`}
-                            </span>
-                            {paidResult.pending.length > 0 && saved?.accounts_synced_at && (
-                                <button type="button" className="btn-ghost" disabled={!!busy} onClick={() => syncPayment(paidResult.pending, paidResult.voucher)}>
-                                    <RefreshCw className="h-4 w-4" /> Retry payment posting
-                                </button>
-                            )}
-                        </span>
-                    )}
                 </div>
             )}
 
@@ -614,41 +545,6 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
                                 <Input value={description} readOnly={locked} maxLength={300} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Annual AMC - Security Systems" />
                             </Field>
                         </div>
-                        {!booked && can('PAYMENT_MARK_PAID') && (
-                            <div className="mt-4 rounded-xl border border-line p-4">
-                                <label className="flex cursor-pointer items-center gap-2 text-[13px] font-medium text-ink">
-                                    <input type="checkbox" checked={alreadyPaid} disabled={locked} onChange={(e) => setAlreadyPaid(e.target.checked)} />
-                                    This bill is already paid (payment made outside procurement)
-                                </label>
-                                {alreadyPaid && (
-                                    <>
-                                        <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                                            <Field label="Paid on" required error={show('paidDate')}>
-                                                <Input type="date" value={paidDate} max={toISODate(new Date())} readOnly={locked} onChange={(e) => setPaidDate(e.target.value)} />
-                                            </Field>
-                                            <Field label="Paid by" required>
-                                                <Select value={paidMode} disabled={locked} onChange={(e) => setPaidMode(e.target.value)} options={PAY_MODES} />
-                                            </Field>
-                                            <Field label="Paid from account" required error={show('paidAccount')}>
-                                                <Select
-                                                    value={paidAccount}
-                                                    disabled={locked}
-                                                    onChange={(e) => setPaidAccount(e.target.value)}
-                                                    placeholder={coa.loading ? 'Loading...' : 'Select account'}
-                                                    options={fundingAccounts.map((a) => ({ value: a.account_id, label: `${a.account_name} (${a.account_id})` }))}
-                                                />
-                                            </Field>
-                                            <Field label="UTR / cheque / UPI ref." required={paidMode !== 'cash'} error={show('paidRef')}>
-                                                <Input value={paidRef} readOnly={locked} maxLength={80} onChange={(e) => setPaidRef(e.target.value)} />
-                                            </Field>
-                                        </div>
-                                        <p className="mt-2 text-[12px] text-muted">
-                                            The net payable of {formatMoney(figures.net, currency)} is recorded as paid right after the invoice is booked, so the bill does not show as outstanding.
-                                        </p>
-                                    </>
-                                )}
-                            </div>
-                        )}
                     </Card>
 
                     <Card>
