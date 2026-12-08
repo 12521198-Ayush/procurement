@@ -414,6 +414,21 @@ export async function recordApPayment(premiseId: string, input: ApPaymentInput) 
 
 export type TdsTerms = { section: string; rate: number } | null;
 
+export type TdsDepositInput = {
+    bank_account_id: string;
+    deposit_reference: string;
+    challan_number: string;
+    bsr_code: string;
+    deposit_date: string;
+    amount: number;
+    tds_transaction_ids: string[];
+};
+
+/** Records a TDS challan paid to the government and marks the listed deductions deposited. */
+export async function recordTdsDeposit(premiseId: string, input: TdsDepositInput) {
+    return postAccounts('tds-deposit', { premise_id: premiseId, ...input });
+}
+
 /** The TDS the accounts service will deduct at booking; null when the vendor has no active profile. */
 export async function getVendorTdsTerms(premiseId: string, vendorId: string): Promise<TdsTerms> {
     const res = await fetch(`${BASE_URL}/vendor-tds-profile?${new URLSearchParams({ premise_id: premiseId, vendor_id: vendorId })}`, {

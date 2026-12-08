@@ -4,8 +4,12 @@ import { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { ArrowDownLeft, ArrowUpRight, FileInput, FileOutput, Landmark, Minus, ReceiptIndianRupee, Equal } from 'lucide-react';
 import { Card, CardHeader, EmptyState } from '@/components/ui/Card';
+import Modal, { SubmitButton } from '@/components/ui/Modal';
+import { Field, Input, Select } from '@/components/ui/Field';
+import { useToast } from '@/components/ui/Toast';
+import { useAuth } from '@/lib/auth';
 import { ReportSkeleton, SearchBox, SummaryTile } from '@/components/accounting/AccountingUI';
-import { formatINR, periodLabel, useReport, type Gstr1, type Gstr2b, type Gstr3b, type Period, type TaxSplit, type TdsRegister, type TdsReport, type VendorTdsProfile } from '@/lib/accounting';
+import { AP_BANK_ACCOUNT_ID, formatINR, periodLabel, recordTdsDeposit, toISODate, useReport, type ChartOfAccounts, type Gstr1, type Gstr2b, type Gstr3b, type Period, type TaxSplit, type TdsRegister, type TdsReport, type VendorTdsProfile } from '@/lib/accounting';
 import { formatDate } from '@/lib/format';
 
 type GstView = '3b' | '1' | '2b';
@@ -409,8 +413,10 @@ export function TdsReports({ period }: { period: Period }) {
 }
 
 function TdsRegisterView({ period }: { period: Period }) {
-    const { data, loading, error } = useReport<TdsRegister>('tds-register', period);
+    const { data, loading, error, reload } = useReport<TdsRegister>('tds-register', period);
     const [query, setQuery] = useState('');
+    const [picked, setPicked] = useState<Set<string>>(new Set());
+    const [depositOpen, setDepositOpen] = useState(false);
 
     const rows = useMemo(() => {
         const q = query.trim().toLowerCase();
@@ -427,6 +433,15 @@ function TdsRegisterView({ period }: { period: Period }) {
     if (error || !data) return <ErrorCard title="Could not load the TDS register" error={error} />;
 
     const s = data.summary;
+    const pending = rows.filter((r) => r.status !== 'DEPOSITED');
+    const chosen = data.transactions.filter((r) => picked.has(r.transaction_id));
+    const toggle = (id: string, on: boolean) =>
+        setPicked((p) => {
+            const next = new Set(p);
+            if (on) next.add(id);
+            else next.delete(id);
+            return next;
+        });
 
     return (
         <div className="space-y-4">
@@ -506,12 +521,27 @@ function TdsRegisterView({ period }: { period: Period }) {
             <Card padded={false} className="overflow-hidden">
                 <TableToolbar title="Deductions" period={period}>
                     <SearchBox value={query} onChange={setQuery} placeholder="Bill no., vendor or PAN" />
+                    <button type="button" className="btn-primary h-9 text-[13px]" disabled={!chosen.length} onClick={() => setDepositOpen(true)}>
+                        Record TDS deposit{chosen.length ? ` (${chosen.length})` : ''}
+                    </button>
                 </TableToolbar>
+                {pending.length > 0 && (
+                    <p className="border-b border-line px-5 py-2 text-[12px] text-muted">Tick the pending deductions paid in one challan, then record the deposit.</p>
+                )}
                 {rows.length ? (
                     <div className="overflow-x-auto">
                         <table className="w-full">
                             <thead className="bg-slate-50/80">
                                 <tr>
+                                    <th className="th w-8">
+                                        <input
+                                            type="checkbox"
+                                            aria-label="Select all pending deductions"
+                                            disabled={!pending.length}
+                                            checked={pending.length > 0 && pending.every((r) => picked.has(r.transaction_id))}
+                                            onChange={(e) => pending.forEach((r) => toggle(r.transaction_id, e.target.checked))}
+                                        />
+                                    </th>
                                     <th className="th">Date</th>
                                     <th className="th">Bill</th>
                                     <th className="th">Vendor</th>
@@ -525,6 +555,11 @@ function TdsRegisterView({ period }: { period: Period }) {
                             <tbody className="divide-y divide-line">
                                 {rows.map((r) => (
                                     <tr key={r.transaction_id} className="hover:bg-slate-50/60">
+                                        <td className="td">
+                                            {r.status !== 'DEPOSITED' && (
+                                                <input type="checkbox" aria-label={`Select ${r.invoice_number}`} checked={picked.has(r.transaction_id)} onChange={(e) => toggle(r.transaction_id, e.target.checked)} />
+                                            )}
+                                        </td>
                                         <td className="td whitespace-nowrap text-muted">{formatDate(r.deduction_date)}</td>
                                         <td className="td font-mono text-[12px]">{r.invoice_number}</td>
                                         <td className="td">
@@ -559,7 +594,132 @@ function TdsRegisterView({ period }: { period: Period }) {
                     />
                 )}
             </Card>
+
+            <TdsDepositModal
+                open={depositOpen}
+                onClose={() => setDepositOpen(false)}
+                deductions={chosen}
+                onDone={() => {
+                    setPicked(new Set());
+                    reload();
+                }}
+            />
         </div>
+    );
+}
+
+const BSR = /^\d{7}$/;
+
+function TdsDepositModal({
+    open,
+    onClose,
+    deductions,
+    onDone
+}: {
+    open: boolean;
+    onClose: () => void;
+    deductions: TdsRegister['transactions'];
+    onDone: () => void;
+}) {
+    const { activePremiseId } = useAuth();
+    const toast = useToast();
+    const coa = useReport<ChartOfAccounts>(open ? 'chart-of-accounts' : null);
+    const banks = (coa.data?.accounts ?? []).filter((a) => a.account_type === 'Asset' && (/^BANK$/i.test(a.account_subtype || '') || /bank/i.test(a.account_name)));
+    const [bank, setBank] = useState(AP_BANK_ACCOUNT_ID);
+    const [challan, setChallan] = useState('');
+    const [bsr, setBsr] = useState('');
+    const [date, setDate] = useState(toISODate(new Date()));
+    const [reference, setReference] = useState('');
+    const [touched, setTouched] = useState(false);
+    const [busy, setBusy] = useState(false);
+
+    // Sum in paise so the challan total cannot drift by a rupee fraction.
+    const total = deductions.reduce((s, d) => s + Math.round(d.amount * 100), 0) / 100;
+    const errors: Record<string, string> = {};
+    if (!bank) errors.bank = 'Choose the bank account';
+    if (!challan.trim()) errors.challan = 'Enter the challan number';
+    if (!BSR.test(bsr)) errors.bsr = 'BSR code is 7 digits';
+    if (!date) errors.date = 'Required';
+    else if (deductions.some((d) => d.deduction_date && date < d.deduction_date.slice(0, 10))) errors.date = 'Cannot be before a deduction date';
+    const show = (k: string) => (touched ? errors[k] : undefined);
+
+    async function submit(e: React.FormEvent) {
+        e.preventDefault();
+        setTouched(true);
+        if (Object.keys(errors).length || !activePremiseId || !deductions.length) return;
+        setBusy(true);
+        try {
+            await recordTdsDeposit(activePremiseId, {
+                bank_account_id: bank,
+                deposit_reference: reference.trim() || `TDS-CHALLAN-${challan.trim()}`,
+                challan_number: challan.trim(),
+                bsr_code: bsr,
+                deposit_date: date,
+                amount: total,
+                tds_transaction_ids: deductions.map((d) => d.transaction_id)
+            });
+            toast.success(`TDS deposit of ${formatINR(total)} recorded`);
+            setChallan('');
+            setBsr('');
+            setReference('');
+            setTouched(false);
+            onDone();
+            onClose();
+        } catch (err: any) {
+            toast.error(err?.message || 'Could not record the TDS deposit');
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return (
+        <Modal
+            open={open}
+            onClose={onClose}
+            title="Record TDS deposit"
+            description="Enter the challan you paid to the government. The selected deductions are marked deposited and the bank is credited."
+            footer={
+                <>
+                    <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
+                        Cancel
+                    </button>
+                    <SubmitButton type="submit" form="tds-deposit" busy={busy}>
+                        Record deposit
+                    </SubmitButton>
+                </>
+            }
+        >
+            <form id="tds-deposit" onSubmit={submit} noValidate className="space-y-4">
+                <div className="rounded-xl bg-violet-50 px-4 py-3 text-[13px]">
+                    <p className="text-muted">
+                        {deductions.length} deduction{deductions.length === 1 ? '' : 's'} · {deductions.map((d) => d.invoice_number).join(', ')}
+                    </p>
+                    <p className="mt-1 text-xl font-semibold text-violet-700">{formatINR(total)}</p>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Paid from bank" required error={show('bank') || coa.error || undefined}>
+                        <Select
+                            value={bank}
+                            onChange={(e) => setBank(e.target.value)}
+                            placeholder={coa.loading ? 'Loading...' : 'Select bank'}
+                            options={banks.map((a) => ({ value: a.account_id, label: `${a.account_name} (${a.account_id})` }))}
+                        />
+                    </Field>
+                    <Field label="Deposit date" required error={show('date')}>
+                        <Input type="date" value={date} max={toISODate(new Date())} onChange={(e) => setDate(e.target.value)} />
+                    </Field>
+                    <Field label="Challan number" required error={show('challan')}>
+                        <Input value={challan} maxLength={20} onChange={(e) => setChallan(e.target.value.trim())} placeholder="00125" />
+                    </Field>
+                    <Field label="BSR code" required error={show('bsr')} hint="7-digit bank branch code on the challan">
+                        <Input value={bsr} inputMode="numeric" maxLength={7} onChange={(e) => setBsr(e.target.value.replace(/\D/g, ''))} placeholder="0510001" />
+                    </Field>
+                    <Field label="Reference" className="sm:col-span-2" hint="Optional - defaults to TDS-CHALLAN-<challan no.>">
+                        <Input value={reference} maxLength={80} onChange={(e) => setReference(e.target.value)} placeholder="TDS-CHALLAN-2026-001" />
+                    </Field>
+                </div>
+            </form>
+        </Modal>
     );
 }
 
