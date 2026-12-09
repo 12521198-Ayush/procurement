@@ -15,7 +15,7 @@ import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useOptions } from '@/lib/hooks';
 import { formatMoney } from '@/lib/format';
-import { getVendorTdsTerms, toISODate, useReport, type ChartOfAccounts, type TdsTerms } from '@/lib/accounting';
+import { getVendorTdsProfile, toISODate, useReport, type ChartOfAccounts, type TdsTerms } from '@/lib/accounting';
 import { postInvoiceToAccounts, type BookedInvoice } from '@/lib/accounts-sync';
 import type { QueryParams } from '@/lib/search-params';
 
@@ -203,8 +203,9 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
         if (!vendorId || !activePremiseId || saved?.status === 'approved') return;
         let cancelled = false;
         setTdsState('loading');
-        getVendorTdsTerms(activePremiseId, vendorId)
-            .then((terms) => {
+        setTdsError('');
+        getVendorTdsProfile(activePremiseId, vendorId, bookingDate)
+            .then(({ terms }) => {
                 if (cancelled) return;
                 setTds(terms);
                 setTdsState('ready');
@@ -217,7 +218,7 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
         return () => {
             cancelled = true;
         };
-    }, [vendorId, activePremiseId, saved?.status]);
+    }, [vendorId, activePremiseId, bookingDate, saved?.status]);
 
     useEffect(() => {
         if (!poId || poId === DIRECT) {
@@ -374,7 +375,20 @@ export default function BookVendorInvoice({ searchParams }: { searchParams: Quer
         }
         setBusy(postNow ? 'post' : 'draft');
         try {
-            const invoice = await post<Invoice>('/procurement/ap/invoices/save', payload(postNow));
+            let profileResponseId: string | undefined;
+            if (postNow) {
+                if (!activePremiseId) throw new Error('Select a society before booking.');
+                const profile = await getVendorTdsProfile(activePremiseId, vendorId, bookingDate);
+                if (profile.terms?.section !== tds?.section || profile.terms?.rate !== tds?.rate) {
+                    setTds(profile.terms);
+                    setTdsState('ready');
+                    setPreviewOpen(false);
+                    toast.error('The vendor TDS profile changed. Review the updated amounts before booking.');
+                    return;
+                }
+                profileResponseId = profile.responseId;
+            }
+            const invoice = await post<Invoice>('/procurement/ap/invoices/save', { ...payload(postNow), ...(profileResponseId ? { tds_profile_response_id: profileResponseId } : {}) });
             if (activePremiseId) localStorage.setItem(PREMISE_GSTIN_KEY + activePremiseId, societyGstin);
             setSaved(invoice);
             setPreviewOpen(false);

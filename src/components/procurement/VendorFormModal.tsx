@@ -7,7 +7,7 @@ import { useToast } from '@/components/ui/Toast';
 import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useOptions } from '@/lib/hooks';
-import { TDS_SECTIONS, getVendorTdsTerms, presetPeriod, saveVendorTdsProfile } from '@/lib/accounting';
+import { TDS_SECTIONS, getVendorTdsProfile, getVendorTdsTerms, presetPeriod, saveVendorTdsProfile } from '@/lib/accounting';
 import { maskAccount, useVendorBankAccounts } from '@/lib/vendor-banks';
 
 const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -115,9 +115,11 @@ export default function VendorFormModal({
                 tds_rate: tds.applicable ? Number(tds.rate) || 0 : 0,
                 effective_from: presetPeriod('fy').startDate
             });
+            const profile = await getVendorTdsProfile(activePremiseId, vendorId);
+            if (profile.status === 404) throw new Error('Accounts did not return the saved profile.');
             toast.info('TDS profile saved in accounts');
         } catch (err: any) {
-            toast.error(`${action}, but its TDS profile was not saved: ${err.message}`);
+            toast.error(`${action}, but its TDS profile could not be confirmed: ${err.message} Check accounts before retrying.`);
         }
     }
 

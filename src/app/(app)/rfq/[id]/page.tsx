@@ -103,7 +103,7 @@ export default function RfqDetailPage({ params }: { params: { id: string } }) {
                         {data.description && <p className="mt-1 text-[13px] text-muted">{data.description}</p>}
 
                         <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5 text-[13px] text-slate-600">
-                            {data.department_name && <span>Department: {data.department_name}</span>}
+                            {(data.department_names?.length || data.department_name) && <span>Departments: {data.department_names?.length ? data.department_names.join(', ') : data.department_name}</span>}
                             {data.category_name && <span>Category: {data.category_name}{data.subcategory_name ? ` / ${data.subcategory_name}` : ''}</span>}
                             {data.delivery_location && <span>Deliver to: {data.delivery_location}</span>}
                             <span>Bids open: {formatDateTime(data.bid?.opening_at || data.expires_at)}</span>

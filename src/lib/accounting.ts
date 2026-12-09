@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useAuth } from './auth';
+import { post } from './api';
 
 const BASE_URL = (process.env.NEXT_PUBLIC_ACCOUNTING_API_BASE_URL || 'https://www.servizing.com/api/reports').replace(/\/$/, '');
 
@@ -33,6 +34,9 @@ export type Gstr2b = {
     data: {
         invoice_number: string;
         gstin_of_supplier: string;
+        supplier_name?: string | null;
+        vendor_name?: string | null;
+        vendor_id?: string | null;
         taxable_value: number | null;
         total_cgst: number;
         total_sgst: number;
@@ -48,7 +52,7 @@ export type Gstr3b = {
 
 export type TdsReport = {
     period: Period;
-    data: { vendor_pan_or_gstin: string | null; vendor_gstin?: string | null; invoice_count: number; total_tds_deducted: number }[];
+    data: { vendor_pan_or_gstin: string | null; vendor_gstin?: string | null; vendor_id?: string | null; vendor_name?: string | null; supplier_name?: string | null; invoice_count: number; total_tds_deducted: number }[];
 };
 
 export type AgingBucket = '0_to_30_days' | '31_to_60_days' | '61_to_90_days' | 'over_90_days';
@@ -386,14 +390,22 @@ export type VendorTdsProfileInput = {
 };
 
 export async function saveVendorTdsProfile(premiseId: string, input: VendorTdsProfileInput) {
-    return postAccounts('vendor-tds-profile', {
-        premise_id: premiseId,
-        ...input,
-        deduction_basis: 'TAXABLE_AMOUNT',
-        deduction_trigger: 'INVOICE_BOOKING',
-        effective_to: null,
-        is_active: true
+    const res = await fetch(`${BASE_URL}/vendor-tds-profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+            premise_id: premiseId,
+            ...input,
+            deduction_basis: 'TAXABLE_AMOUNT',
+            deduction_trigger: 'INVOICE_BOOKING',
+            effective_to: null,
+            is_active: true
+        })
     });
+    const saved = await persistTdsResponse(premiseId, input.vendor_id, 'post', res);
+    if (!res.ok) throw await readError(res);
+    if (saved.response?.success === false) throw new Error(saved.response.error || 'The accounts service rejected the request.');
+    return saved.response;
 }
 
 /** Bank account the society pays vendors from in the shared chart of accounts. */
@@ -414,6 +426,23 @@ export async function recordApPayment(premiseId: string, input: ApPaymentInput) 
 
 export type TdsTerms = { section: string; rate: number } | null;
 
+type SavedTdsResponse = { response_id: string; status: number; response: any };
+
+async function persistTdsResponse(premiseId: string, vendorId: string, source: 'get' | 'post', res: Response): Promise<SavedTdsResponse> {
+    const text = await res.clone().text();
+    let response: unknown = null;
+    if (text) {
+        try { response = JSON.parse(text); } catch { response = text; }
+    }
+    try {
+        return await post<SavedTdsResponse>('/procurement/vendors/tds-response', {
+            premise_id: premiseId, vendor_id: vendorId, source, status: res.status, response
+        });
+    } catch (err: any) {
+        throw new Error(`The accounts service answered ${res.status}, but its TDS response could not be saved in procurement. Check accounts before retrying: ${err?.message || 'storage unavailable'}`);
+    }
+}
+
 export type TdsDepositInput = {
     bank_account_id: string;
     deposit_reference: string;
@@ -429,20 +458,37 @@ export async function recordTdsDeposit(premiseId: string, input: TdsDepositInput
     return postAccounts('tds-deposit', { premise_id: premiseId, ...input });
 }
 
-/** The TDS the accounts service will deduct at booking; null when the vendor has no active profile. */
-export async function getVendorTdsTerms(premiseId: string, vendorId: string): Promise<TdsTerms> {
+export async function getVendorTdsProfile(premiseId: string, vendorId: string, bookingDate = toISODate(new Date())) {
     const res = await fetch(`${BASE_URL}/vendor-tds-profile?${new URLSearchParams({ premise_id: premiseId, vendor_id: vendorId })}`, {
         headers: { Accept: 'application/json' }
     });
-    if (res.status === 404) return null;
+    const saved = await persistTdsResponse(premiseId, vendorId, 'get', res);
+    if (res.status === 404 && saved.response?.success === false && saved.response?.error === 'Vendor TDS profile not found.') {
+        return { terms: null as TdsTerms, responseId: saved.response_id, status: saved.status };
+    }
     if (!res.ok) throw await readError(res);
-    const body = await res.json();
+    const body = saved.response;
+    if (!body || typeof body !== 'object' || Array.isArray(body) || body.success === false) throw new Error('Invalid vendor TDS profile response from accounts.');
     const profile = body?.tds_profile ?? body?.profile ?? body?.data ?? body;
-    const rate = Number(profile?.tds_rate);
-    // The read API names it section_code; the write API takes tds_section.
-    const section = profile?.section_code ?? profile?.tds_section;
-    if (!profile?.tds_applicable || profile?.is_active === false || !section || !(rate > 0)) return null;
-    return { section: String(section), rate };
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile) || typeof profile.tds_applicable !== 'boolean' ||
+        (profile.is_active !== undefined && typeof profile.is_active !== 'boolean')) throw new Error('Incomplete vendor TDS profile from accounts.');
+    if ((profile.premise_id && profile.premise_id !== premiseId) || (profile.vendor_id && profile.vendor_id !== vendorId)) throw new Error('TDS profile belongs to another vendor or society.');
+    const result = { terms: null as TdsTerms, responseId: saved.response_id, status: saved.status };
+    if (!profile.tds_applicable || profile.is_active === false) return result;
+    const start = profile.effective_from ? String(profile.effective_from).slice(0, 10) : null;
+    const end = profile.effective_to ? String(profile.effective_to).slice(0, 10) : null;
+    const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+    if (!validDate(bookingDate) || (start && !validDate(start)) || (end && !validDate(end)) || (start && end && start > end)) throw new Error('Invalid TDS profile effective dates.');
+    if ((start && bookingDate < start) || (end && bookingDate > end)) return result;
+    if ((profile.deduction_basis && profile.deduction_basis !== 'TAXABLE_AMOUNT') || (profile.deduction_trigger && profile.deduction_trigger !== 'INVOICE_BOOKING')) throw new Error('This TDS profile uses an unsupported deduction basis or trigger.');
+    const rate = Number(profile.tds_rate);
+    const section = profile.section_code ?? profile.tds_section;
+    if (!TDS_SECTIONS.some((item) => item.value === section) || !Number.isFinite(rate) || rate <= 0 || rate > 20) throw new Error('Invalid TDS section or rate in the accounts profile.');
+    return { ...result, terms: { section: String(section), rate } };
+}
+
+export async function getVendorTdsTerms(premiseId: string, vendorId: string): Promise<TdsTerms> {
+    return (await getVendorTdsProfile(premiseId, vendorId)).terms;
 }
 
 // This ledger reports whole rupees (with paise as decimals), unlike procurement's integer paise.

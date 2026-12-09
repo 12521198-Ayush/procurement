@@ -76,6 +76,7 @@ function RfqForm() {
         title: '',
         description: '',
         department_id: '',
+        department_ids: [] as string[],
         category_id: '',
         subcategory_id: '',
         delivery_location: '',
@@ -100,6 +101,7 @@ function RfqForm() {
             title: editData.title || '',
             description: editData.description || '',
             department_id: editData.department_id || '',
+            department_ids: Array.isArray(editData.department_ids) ? editData.department_ids : editData.department_id ? [editData.department_id] : [],
             category_id: editData.category_id || '',
             subcategory_id: editData.subcategory_id || '',
             delivery_location: editData.delivery_location || '',
@@ -279,13 +281,29 @@ function RfqForm() {
                                 onChange={(e) => setBasic({ ...basic, description: e.target.value })}
                             />
                         </Field>
-                        <Field label="Department">
-                            <Select
-                                value={basic.department_id}
-                                onChange={(e) => setBasic({ ...basic, department_id: e.target.value })}
-                                options={departments}
-                                placeholder="Select department"
-                            />
+                        <Field label="Departments" hint="The first selected department is used for the budget and purchase order.">
+                            <div className="max-h-44 space-y-1 overflow-y-auto rounded-md border border-line p-2">
+                                {departments.length ? departments.map((department) => (
+                                    <label key={department.value} className="flex items-center gap-2 rounded px-2 py-1 text-[13px] hover:bg-slate-50">
+                                        <input
+                                            type="checkbox"
+                                            checked={basic.department_ids.includes(department.value)}
+                                            onChange={(event) => {
+                                                const checked = event.target.checked;
+                                                setBasic((current) => {
+                                                    const ids = checked
+                                                        ? [...current.department_ids, department.value]
+                                                        : current.department_ids.filter((id) => id !== department.value);
+                                                    return { ...current, department_ids: ids, department_id: ids[0] || '' };
+                                                });
+                                            }}
+                                            className="h-4 w-4 rounded border-line text-brand-600"
+                                        />
+                                        <span>{department.label}</span>
+                                        {basic.department_id === department.value && <span className="text-[11px] text-muted">Primary</span>}
+                                    </label>
+                                )) : <p className="px-2 py-1 text-[13px] text-muted">No departments available</p>}
+                            </div>
                         </Field>
                         <Field label="Category">
                             <Select
@@ -553,7 +571,7 @@ function RfqForm() {
                     <div className="space-y-5">
                         <Section title="Basic details">
                             <Detail label="Title" value={basic.title} />
-                            <Detail label="Department" value={labelFor(departments, basic.department_id)} />
+                            <Detail label="Departments" value={basic.department_ids.map((id) => labelFor(departments, id)).join(', ')} />
                             <Detail label="Category" value={labelFor(categories, basic.category_id)} />
                             <Detail label="Subcategory" value={labelFor(subcategories, basic.subcategory_id)} />
                             <Detail label="Delivery location" value={basic.delivery_location} />

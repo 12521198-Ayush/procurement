@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/auth';
 import { ReportSkeleton, SearchBox, SummaryTile } from '@/components/accounting/AccountingUI';
 import { AP_BANK_ACCOUNT_ID, formatINR, periodLabel, recordTdsDeposit, toISODate, useReport, type ChartOfAccounts, type Gstr1, type Gstr2b, type Gstr3b, type Period, type TaxSplit, type TdsRegister, type TdsReport, type VendorTdsProfile } from '@/lib/accounting';
 import { formatDate } from '@/lib/format';
+import { reportVendorName, useVendorReportNames } from '@/lib/vendor-report-names';
 
 type GstView = '3b' | '1' | '2b';
 
@@ -284,13 +285,15 @@ function Gstr1View({ period }: { period: Period }) {
 function Gstr2bView({ period, onRecordInvoice }: { period: Period; onRecordInvoice: () => void }) {
     const { data, loading, error } = useReport<Gstr2b>('gstr-2b', period);
     const [query, setQuery] = useState('');
+    const lookup = useVendorReportNames((data?.data ?? []).flatMap((row) => [row.vendor_id, row.gstin_of_supplier]));
+    const nameOf = (row: Gstr2b['data'][number]) => row.supplier_name || row.vendor_name || reportVendorName(lookup.names, row.vendor_id, row.gstin_of_supplier);
 
     const rows = useMemo(() => {
         const q = query.trim().toLowerCase();
         return (data?.data ?? []).filter(
-            (r) => !q || r.invoice_number.toLowerCase().includes(q) || (r.gstin_of_supplier ?? '').toLowerCase().includes(q)
+            (r) => !q || r.invoice_number.toLowerCase().includes(q) || (r.gstin_of_supplier ?? '').toLowerCase().includes(q) || nameOf(r).toLowerCase().includes(q)
         );
-    }, [data, query]);
+    }, [data, query, lookup.names]);
 
     if (loading) return <ReportSkeleton compact />;
     if (error || !data) return <ErrorCard title="Could not load GSTR-2B" error={error} />;
@@ -309,17 +312,19 @@ function Gstr2bView({ period, onRecordInvoice }: { period: Period; onRecordInvoi
 
             <Card padded={false} className="overflow-hidden">
                 <TableToolbar title="Inward supplies" period={data.period}>
-                    <SearchBox value={query} onChange={setQuery} placeholder="Invoice no. or GSTIN" />
+                    <SearchBox value={query} onChange={setQuery} placeholder="Invoice, supplier or GSTIN" />
                     <button type="button" className="btn-primary h-9 text-[13px]" onClick={onRecordInvoice}>
                         Record vendor invoice
                     </button>
                 </TableToolbar>
+                {lookup.error && <p className="border-b border-line px-5 py-2 text-[12px] text-amber-700">Vendor names could not be loaded from procurement.</p>}
                 {rows.length ? (
                     <div className="overflow-x-auto">
                         <table className="w-full">
                             <thead className="bg-slate-50/80">
                                 <tr>
                                     <th className="th">Invoice</th>
+                                    <th className="th">Supplier</th>
                                     <th className="th">Supplier GSTIN</th>
                                     <th className="th text-right">Taxable</th>
                                     <th className="th text-right">CGST</th>
@@ -332,6 +337,7 @@ function Gstr2bView({ period, onRecordInvoice }: { period: Period; onRecordInvoi
                                 {rows.map((r) => (
                                     <tr key={`${r.gstin_of_supplier}-${r.invoice_number}`} className="hover:bg-slate-50/60">
                                         <td className="td font-medium text-ink">{r.invoice_number}</td>
+                                        <td className="td">{nameOf(r) || '—'}</td>
                                         <td className="td font-mono text-[12px]">{r.gstin_of_supplier}</td>
                                         <td className="td text-right tabular-nums">{r.taxable_value == null ? <span className="text-slate-400">—</span> : formatINR(r.taxable_value)}</td>
                                         <td className="td text-right tabular-nums">{formatINR(r.total_cgst)}</td>
@@ -725,6 +731,7 @@ function TdsDepositModal({
 
 export function TdsReportView({ period }: { period: Period }) {
     const { data, loading, error } = useReport<TdsReport>('tds', period);
+    const lookup = useVendorReportNames((data?.data ?? []).flatMap((row) => [row.vendor_id, row.vendor_gstin, row.vendor_pan_or_gstin]));
 
     const rows = useMemo(() => data?.data ?? [], [data]);
     const totalTds = rows.reduce((s, r) => s + (r.total_tds_deducted || 0), 0);
@@ -743,11 +750,13 @@ export function TdsReportView({ period }: { period: Period }) {
 
             <Card padded={false} className="overflow-hidden">
                 <TableToolbar title="Tax deducted at source, by vendor PAN" period={data.period} />
+                {lookup.error && <p className="border-b border-line px-5 py-2 text-[12px] text-amber-700">Vendor names could not be loaded from procurement.</p>}
                 {rows.length ? (
                     <div className="overflow-x-auto">
                         <table className="w-full">
                             <thead className="bg-slate-50/80">
                                 <tr>
+                                    <th className="th">Vendor</th>
                                     <th className="th">Vendor PAN / GSTIN</th>
                                     <th className="th">GSTIN</th>
                                     <th className="th text-right">Bills</th>
@@ -757,6 +766,7 @@ export function TdsReportView({ period }: { period: Period }) {
                             <tbody className="divide-y divide-line">
                                 {rows.map((r, i) => (
                                     <tr key={`${r.vendor_pan_or_gstin}-${i}`} className="hover:bg-slate-50/60">
+                                        <td className="td">{r.vendor_name || r.supplier_name || reportVendorName(lookup.names, r.vendor_id, r.vendor_gstin, r.vendor_pan_or_gstin) || '—'}</td>
                                         <td className="td font-mono text-[12px] font-medium text-ink">{r.vendor_pan_or_gstin || 'Unidentified vendor'}</td>
                                         <td className="td font-mono text-[12px] text-muted">{r.vendor_gstin || '—'}</td>
                                         <td className="td text-right tabular-nums">{r.invoice_count}</td>
@@ -766,7 +776,7 @@ export function TdsReportView({ period }: { period: Period }) {
                             </tbody>
                             <tfoot className="border-t-2 border-navy-900/80 bg-slate-50">
                                 <tr>
-                                    <td className="td font-semibold text-ink" colSpan={2}>
+                                    <td className="td font-semibold text-ink" colSpan={3}>
                                         Total
                                     </td>
                                     <td className="td text-right font-semibold tabular-nums text-ink">{totalInvoices}</td>
